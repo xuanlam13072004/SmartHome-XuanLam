@@ -84,7 +84,13 @@ export function geminiGenerate(log: { warn: (obj: unknown, msg: string) => void 
                 body: JSON.stringify(body),
                 signal: AbortSignal.timeout(25_000),
             });
-        } catch {
+        } catch (error) {
+            // No answer at all: network, DNS, TLS or the 25 s timeout. The reason goes to the log.
+            const cause = (error as { cause?: { code?: string; message?: string } } | null)?.cause;
+            log.warn({
+                reason: (error as Error)?.name === 'TimeoutError' ? 'timeout_25s' : cause?.code ?? cause?.message ?? (error as Error)?.message,
+                model: env.GEMINI_MODEL,
+            }, 'Gemini unreachable');
             throw unavailable();
         }
         const json = await response.json().catch(() => null) as any;

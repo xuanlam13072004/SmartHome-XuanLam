@@ -6,6 +6,16 @@ import fp from 'fastify-plugin';
  * - Chuẩn hóa format lỗi toàn hệ thống
  * - Đảm bảo mọi lỗi trả cùng 1 cấu trúc JSON
  */
+/**
+ * A 503 thrown on purpose with its own code (httpError(503, 'ASSISTANT_UNAVAILABLE',
+ * 'Trợ lý đang tạm dừng…')) is a message for the user: a service that is off or
+ * busy. It is shown as written. Every other 5xx is hidden behind "Internal
+ * server error" (its details only go to the log).
+ */
+function isDeliberateUnavailable(statusCode: number, code: unknown): boolean {
+    return statusCode === 503 && typeof code === 'string' && /^[A-Z][A-Z0-9_]+$/.test(code) && code !== 'INTERNAL_ERROR';
+}
+
 const errorHandlerPlugin: FastifyPluginAsync = async (app: FastifyInstance) => {
     app.setErrorHandler((error: FastifyError, request, reply) => {
         let statusCode = error.statusCode || 500;
@@ -22,8 +32,9 @@ const errorHandlerPlugin: FastifyPluginAsync = async (app: FastifyInstance) => {
             statusCode = 409;
             errorCode = 'CONFLICT';
             errorMessage = 'Resource already exists or constraint violation.';
-        } else if (statusCode >= 500) {
-            // Ẩn chi tiết lỗi với các lỗi 5xx
+        } else if (statusCode >= 500 && !isDeliberateUnavailable(statusCode, errorCode)) {
+            // Ẩn chi tiết lỗi với các lỗi 5xx ngoài ý muốn (lỗi code, database…).
+            errorCode = 'INTERNAL_ERROR';
             errorMessage = 'Internal server error';
         }
 
