@@ -7,7 +7,7 @@ import { env } from '../src/config/env';
 import { readHistory } from '../src/modules/assistant/memory';
 import assistantRoutes from '../src/modules/assistant/routes';
 import paymentRoutes from '../src/modules/payments/routes';
-import { confirmOrderManually } from '../src/modules/payments/service';
+import { cancelOrderByStaff, confirmOrderManually } from '../src/modules/payments/service';
 import { REDIS_CHANNELS } from '../../shared/constants';
 import { createTestDatabase, skipWithoutDatabase, TestDatabase } from './helpers/testDatabase';
 import { buildTestApp, recordPublishes, signUp, SignedInUser } from './helpers/testApp';
@@ -170,33 +170,100 @@ test.describe('payments', { skip: skipWithoutDatabase }, () => {
         assert.ok(Math.abs(days(new Date(), upgraded.expires_at) - expected) < 2.5, `about ${expected.toFixed(1)} days`);
     });
 
-    test('mock mode, manual confirmation, cancelling, API key and disabled webhook', async () => {
+    test('"Tôi đã chuyển khoản": the order waits for staff, who confirm it or cancel it with a reason', async () => {
         const user = await signUp(app);
-        env.PAYMENT_MODE = 'mock';
+        const published = recordPublishes(app);
+        const report = (code: string, who = user) =>
+            app.inject({ method: 'POST', url: `/payments/orders/${code}/report`, headers: who.headers });
+        const get = async (code: string, who = user) =>
+            (await app.inject({ method: 'GET', url: `/payments/orders/${code}`, headers: who.headers })).json().order;
+
         const created = (await order(user, 'pro', 1)).json().order;
-        assert.equal(created.mock, true);
-        assert.equal(created.transfer, null, 'no real account in mock mode');
-        const simulated = await app.inject({ method: 'POST', url: `/payments/orders/${created.code}/simulate`, headers: user.headers });
-        assert.equal(simulated.json().order.status, 'paid', simulated.body);
-        assert.equal((await planOf(user.id)).plan_code, 'pro');
+        assert.equal(created.status, 'pending');
+        assert.equal(created.reported_at, null);
+        const reported = await report(created.code);
+        assert.equal(reported.statusCode, 200, reported.body);
+        const view = reported.json().order;
+        assert.equal(view.status, 'reported');
+        assert.ok(view.reported_at);
+        assert.ok(view.transfer, 'the transfer details stay at hand');
+        assert.equal((await report(created.code)).json().order.reported_at, view.reported_at, 'saying it again changes nothing');
+        assert.ok(published.some(item => item.payload.event === 'payment_updated' && item.payload.data.order.status === 'reported'),
+            'the other open apps are told');
 
-        env.PAYMENT_MODE = 'bank';
-        const blocked = await app.inject({ method: 'POST', url: `/payments/orders/${created.code}/simulate`, headers: user.headers });
-        assert.equal(blocked.statusCode, 404, 'no simulation with real payments');
+        await db.pool.query(`UPDATE payment_orders SET expires_at = NOW() - interval '1 hour' WHERE code = $1`, [created.code]);
+        assert.equal((await get(created.code)).status, 'reported', 'a reported order does not expire');
+        const cancel = await app.inject({ method: 'POST', url: `/payments/orders/${created.code}/cancel`, headers: user.headers });
+        assert.equal(cancel.json().error.code, 'PAYMENT_ORDER_REPORTED', 'staff decide now');
+        assert.equal((await order(user, 'basic', 1)).json().error.code, 'PAYMENT_ORDER_REPORTED', 'no new order meanwhile');
+        const stranger = await signUp(app);
+        assert.equal((await report(created.code, stranger)).statusCode, 404, 'orders are private');
 
-        const other = await signUp(app);
-        const manual = (await order(other, 'basic', 12)).json().order.code;
-        const confirmed = await confirmOrderManually({ pg: db.pool, redis: null, log: { info() {}, warn() {} } }, manual);
+        const confirmed = await confirmOrderManually(app, created.code);
         assert.equal(confirmed.outcome, 'paid');
         assert.equal(confirmed.order?.paid_via, 'manual');
-        assert.ok(days(new Date(), (await planOf(other.id)).expires_at) > 360);
+        assert.equal(confirmed.order?.applied_plan?.code, 'pro');
+        assert.equal((await planOf(user.id)).plan_code, 'pro');
+        assert.equal((await report(created.code)).json().order.status, 'paid', 'reporting a paid order is harmless');
 
-        const cancel = (await order(other, 'pro', 1)).json().order.code;
-        assert.equal((await app.inject({ method: 'POST', url: `/payments/orders/${cancel}/cancel`, headers: other.headers })).statusCode, 200);
-        assert.equal((await app.inject({ method: 'POST', url: `/payments/orders/${cancel}/cancel`, headers: other.headers })).statusCode, 409);
-        assert.equal((await app.inject({ method: 'GET', url: `/payments/orders/${cancel}`, headers: user.headers })).statusCode, 404,
-            'orders are private');
+        // Less money than the price: the report ends; the customer sends the rest and says so again.
+        const other = await signUp(app);
+        const part = (await order(other, 'basic', 1)).json().order.code;
+        await report(part, other);
+        const partial = await confirmOrderManually(app, part, 20000);
+        assert.equal(partial.order?.status, 'review');
+        assert.equal(partial.order?.reported_at, null);
+        assert.ok((await report(part, other)).json().order.reported_at);
 
+        const cancelled = await cancelOrderByStaff(app, part, 'Chưa thấy khoản 29.000đ còn thiếu.');
+        assert.equal(cancelled?.status, 'cancelled');
+        assert.equal(cancelled?.staff_note, 'Chưa thấy khoản 29.000đ còn thiếu.');
+        const history = (await app.inject({ method: 'GET', url: '/payments/orders', headers: other.headers })).json().orders;
+        assert.equal(history.find((item: any) => item.code === part)?.staff_note, 'Chưa thấy khoản 29.000đ còn thiếu.',
+            'the customer sees why');
+        assert.match((await readHistory(app, other.id)).at(-1)?.text ?? '', /đã bị hủy\. Lý do: Chưa thấy khoản/);
+        assert.ok(published.some(item => item.payload.event === 'payment_updated'
+            && item.payload.data.order.code === part && item.payload.data.order.staff_note));
+        assert.equal((await report(part, other)).json().error.code, 'PAYMENT_ORDER_NOT_OPEN');
+
+        // An order not reported is still the customer's to cancel.
+        const own = (await order(other, 'pro', 1)).json().order.code;
+        assert.equal((await app.inject({ method: 'POST', url: `/payments/orders/${own}/cancel`, headers: other.headers })).statusCode, 200);
+        assert.equal((await app.inject({ method: 'POST', url: `/payments/orders/${own}/cancel`, headers: other.headers })).statusCode, 409);
+        const orders = (await app.inject({ method: 'GET', url: '/payments/orders', headers: other.headers })).json().orders;
+        assert.ok(!orders.some((item: any) => item.code === own), 'an order the customer cancelled is not listed');
+    });
+
+    test('a lower plan is not sold while a higher one runs; late money for one lengthens the higher plan', async () => {
+        const user = await signUp(app);
+        const basic = (await order(user, 'basic', 1)).json().order.code;
+        const pro = (await order(user, 'pro', 1)).json().order.code;
+        await sepay(transfer(99000, pro));
+        const before = await planOf(user.id);
+        assert.equal(before.plan_code, 'pro');
+
+        const options = (await app.inject({ method: 'GET', url: '/payments/options', headers: user.headers })).json();
+        assert.deepEqual(options.plans.map((plan: any) => plan.code), ['pro'], 'only renewing or upgrading is offered');
+        const lower = (await order(user, 'basic', 1)).json();
+        assert.equal(lower.error.code, 'PAYMENT_PLAN_LOWER');
+        assert.match(lower.error.message, /^Bạn đang dùng gói Nâng cao đến \d{2}\/\d{2}\/\d{4}\. Gói thấp hơn mua được sau ngày đó\.$/);
+        assert.equal((await order(user, 'pro', 12)).statusCode, 200, 'renewing is allowed');
+
+        // Money still arrives for the basic order the pro one replaced.
+        await sepay(transfer(49000, basic));
+        const after = await planOf(user.id);
+        assert.equal(after.plan_code, 'pro', 'the higher plan keeps going');
+        const added = days(new Date(before.expires_at), after.expires_at);
+        const expected = 30 * 49000 / 99000;
+        assert.ok(Math.abs(added - expected) < 1.5, `about ${expected.toFixed(1)} more days, got ${added.toFixed(1)}`);
+        const late = (await app.inject({ method: 'GET', url: `/payments/orders/${basic}`, headers: user.headers })).json().order;
+        assert.equal(late.status, 'paid');
+        assert.deepEqual(late.applied_plan, { code: 'pro', name: 'Nâng cao' });
+        assert.match((await readHistory(app, user.id)).at(-1)?.text ?? '', /đổi thành thêm thời gian gói Nâng cao/);
+    });
+
+    test('webhook by API key, webhook off, payments off', async () => {
+        const user = await signUp(app);
         env.SEPAY_WEBHOOK_SECRET = '';
         env.SEPAY_API_KEY = 'sepay-api-key';
         const keyed = await app.inject({
@@ -212,6 +279,14 @@ test.describe('payments', { skip: skipWithoutDatabase }, () => {
         const disabled = await app.inject({ method: 'POST', url: '/payments/sepay/webhook', payload: transfer(10000, 'x') });
         assert.equal(disabled.statusCode, 503);
 
+        const created = (await order(user, 'basic', 1)).json().order.code;
+        assert.equal((await app.inject({ method: 'POST', url: `/payments/orders/${created}/simulate`, headers: user.headers })).statusCode,
+            404, 'there is no test payment any more');
+        env.PAYMENT_BANK_ACCOUNT = '';
+        const options = (await app.inject({ method: 'GET', url: '/payments/options', headers: user.headers })).json();
+        assert.equal(options.available, false, 'no receiving account, no payments');
+        assert.equal((await order(user, 'basic', 1)).json().error.code, 'PAYMENT_UNAVAILABLE');
+        env.PAYMENT_BANK_ACCOUNT = '0123456789';
         env.PAYMENT_MODE = 'off';
         assert.equal((await order(user, 'basic', 1)).json().error.code, 'PAYMENT_UNAVAILABLE');
     });

@@ -60,6 +60,21 @@ test('what a device event or an account event becomes', () => {
     })!;
     assert.match(partial.message.body, /còn thiếu 29\.000đ/);
     assert.equal(accountPushFrom({ account_id: 'acc', event: 'payment_updated', data: { order: { status: 'pending' } } }), null);
+    assert.equal(accountPushFrom({ account_id: 'acc', event: 'payment_updated', data: { order: { status: 'reported' } } }), null,
+        'the customer reported it themselves');
+    const later = accountPushFrom({
+        account_id: 'acc', event: 'payment_updated',
+        data: { order: { code: 'SHABCD2345', status: 'paid', plan: { name: 'Cơ bản' }, applied_plan: { name: 'Nâng cao' } } },
+    })!;
+    assert.equal(later.message.body, 'Gói Nâng cao đã được kích hoạt.', 'the plan the money went to');
+    const cancelled = accountPushFrom({
+        account_id: 'acc', event: 'payment_updated',
+        data: { order: { code: 'SHABCD2345', status: 'cancelled', staff_note: 'Chưa thấy tiền về' } },
+    })!;
+    assert.equal(cancelled.message.title, 'Đơn hàng đã bị hủy');
+    assert.equal(cancelled.message.body, 'Đơn SHABCD2345: Chưa thấy tiền về');
+    assert.equal(accountPushFrom({ account_id: 'acc', event: 'payment_updated', data: { order: { status: 'cancelled' } } }), null,
+        'the customer cancelled it themselves');
     assert.equal(accountPushFrom({ account_id: 'acc', event: 'notification_created', data: { notification: { kind: 'security', body: 'Khóa giọng nói 15 phút' } } })!.message.channel, 'alerts');
     assert.equal(accountPushFrom({ account_id: 'acc', event: 'sharing_invite_received', data: { owner_name: 'Lâm', device_name: 'Cửa chính' } })!.message.body,
         'Lâm mời bạn dùng chung "Cửa chính".');

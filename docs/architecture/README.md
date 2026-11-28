@@ -76,8 +76,8 @@ Console for demos and tests: [weather.md](weather.md).
   verified voice; answers about the home's past from facts the server looks
   up (each number checked) and about the weather at home from the forecast;
   monthly token allowance per plan: [assistant.md](assistant.md).
-- Payments: VietQR transfers confirmed by the SePay webhook, by hand (CLI) or
-  simulated in mock mode; a paid order extends the account's plan:
+- Payments: VietQR transfers confirmed by the SePay webhook or by staff (Admin
+  Console, CLI) after the customer's "Tôi đã chuyển khoản"; a paid order extends the account's plan:
   [payments.md](payments.md).
 - Push notifications: alerts, automation and security notices, payments,
   sharing and plan reminders reach phones with the app closed (FCM HTTP v1,

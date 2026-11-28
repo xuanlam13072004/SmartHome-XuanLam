@@ -206,16 +206,22 @@ days after tomorrow are answered with what the assistant can see (home, 3 days).
   grounded and not negated; the message asks to buy (`asksToBuy`: buying
   words such as mua, nâng cấp, gia hạn, đăng ký — or, right after the
   assistant asked whether or how long to buy, a "có / ok / đồng ý" or a
-  duration like "12 tháng"); the plan is a paid one;
-  months are 1, 12 or missing. A question back withdraws the offer.
+  duration like "12 tháng"); the plan is a paid one and not below the paid
+  plan the account has now (those are marked `"can_buy": false` in
+  `account.plans`; asked anyway, the server answers "Bạn đang dùng gói Nâng
+  cao đến … nên chưa mua được gói thấp hơn…" and shows no offer, see
+  docs/architecture/payments.md); months are 1, 12 or missing. A question
+  back withdraws the offer.
 - The turn returns `offer {plan, months|null, prices}` and a server-written
   reply ("Bạn xác nhận mua gói Cơ bản 1 tháng, giá 49.000đ nhé? …", or both
   durations when months are missing); outcome `confirm`. Payments off: a
   plain explanation, no offer. **No order exists until the user taps**; the
   app then calls `POST /payments/orders`, so the price is the server's.
-- When an order is paid or part paid, payments add a line to the assistant's
-  Redis memory ("Đã nhận 49.000đ cho đơn … Gói Cơ bản đã kích hoạt đến …"),
-  so the next question already knows.
+- When an order is paid, part paid or cancelled by staff, payments add a
+  line to the assistant's Redis memory ("Đã nhận 49.000đ cho đơn … Gói Cơ
+  bản đã kích hoạt đến …", "Đơn … đã bị hủy. Lý do: …"), so the next
+  question already knows. Told "mình chuyển khoản rồi", the assistant points
+  to "Tôi đã chuyển khoản" under the QR and never says the money arrived.
 
 ## Tokens and plans (`quota.ts`, migration 209)
 
@@ -312,20 +318,26 @@ free-tier request limits; `--only 1,5` reruns some.
 
 Dashboard → ✨ or Cá nhân → Trợ lý nhà: a chat to type in, mic button (tap
 to talk, tap to send, 10 s max, checked on the phone first), confirm/password
-buttons on pending commands, choices as chips, replies read aloud
-(`flutter_tts`, vi-VN, toggle in the app bar), allowance bar. Cá nhân → Gói
-dịch vụ shows the plan, usage, plans to buy or renew and the payment history.
+buttons on pending commands, choices as chips, allowance bar. Replies are
+read aloud (`flutter_tts`, vi-VN) only when the user asks: the speaker on an
+assistant message reads that one (tap again to stop), the switch in the app
+bar reads every new reply; it is off by default and remembered on the phone
+(`LocalPreferences`, `PREF_ASSISTANT_AUTO_SPEAK`). Sending, the mic, an offer
+or a draft stops the reading. Cá nhân → Gói dịch vụ shows the plan, usage,
+the plans to buy, renew or upgrade (a lower plan says when it can be bought
+again) and the payment history.
 
 The conversation lives in `assistantChatProvider` (`providers/assistant_chat.dart`),
 so it survives leaving the screen and is cleared on sign-out. Plan offers show
 "Xác nhận · 49.000đ" (or one button per duration) and "Thôi"; the order card
 (`widgets/chat_order_card.dart`) shows the QR and transfer details (shared with
 the checkout screen, `payments/widgets/payment_widgets.dart`), a countdown,
-"Hủy đơn", "Giả lập đã thanh toán" in mock mode and "Tạo mã mới" once expired.
+"Tôi đã chuyển khoản" (asks first, then the order waits for staff with the
+transfer details folded), "Hủy đơn" until then and "Tạo mã mới" once expired.
 Open orders are polled every 4 s while the chat is on screen; the realtime
-`payment_updated` event updates them anywhere. Each change is announced (and
-read aloud) in the chat: paid with the new end date, the amount still missing,
-expired, cancelled. When the allowance is used up, the error shows the bigger
+`payment_updated` event updates them anywhere. Each change is announced in the
+chat (and read aloud when the switch is on): reported, paid with the new end
+date, the amount still missing, expired, cancelled by staff with their reason. When the allowance is used up, the error shows the bigger
 plans as buttons that open an offer without calling Gemini. A drafted scene or
 automation shows as a card (`widgets/draft_card.dart`): what starts it, the
 steps, "Lưu và bật" / "Lưu kịch bản" and "Thôi"; once saved, "Mở" opens it in

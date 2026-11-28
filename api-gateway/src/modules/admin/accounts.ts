@@ -6,7 +6,7 @@ import { httpError } from '../../utils/httpError';
 import { appendHistory } from '../assistant/memory';
 import { usagePeriod } from '../assistant/quota';
 import { publishSessionsRevoked } from '../auth/sessionEvents';
-import { extendPlan, orderView } from '../payments/service';
+import { activePaidPlan, belowPlan, extendPlan, ORDER_COLUMNS, ORDER_FROM, orderView } from '../payments/service';
 import { type AdminActor, listAdminActions, recordAdminAction } from './audit';
 import { forgetOverview } from './overview';
 
@@ -144,9 +144,7 @@ export async function accountDetail(app: FastifyInstance, accountId: string) {
             [accountId],
         ),
         app.pg.query(
-            `SELECT o.id, o.code, o.account_id, o.plan_code, p.name AS plan_name, o.months, o.amount_vnd, o.status,
-                    o.expires_at, o.received_vnd, o.paid_at, o.paid_via, o.plan_expires_at, o.created_at
-             FROM payment_orders AS o JOIN assistant_plans AS p ON p.code = o.plan_code
+            `SELECT ${ORDER_COLUMNS} FROM ${ORDER_FROM}
              WHERE o.account_id = $1 ORDER BY o.created_at DESC LIMIT 10`,
             [accountId],
         ),
@@ -296,8 +294,9 @@ function vietnamDate(value: Date): string {
 
 /**
  * Gives [days] of a paid plan (compensation, a promotion): the same rules as a
- * purchase (the same plan continues from its end; another plan starts now and
- * converts the remaining time). No order or revenue is recorded; the log is.
+ * purchase (the same plan continues from its end; a higher plan starts now and
+ * converts the remaining time; a plan below the paid one the account has is
+ * refused). No order or revenue is recorded; the log is.
  */
 export async function giftPlan(
     app: FastifyInstance,
@@ -306,24 +305,25 @@ export async function giftPlan(
     by: AdminActor,
 ) {
     const plan = (await app.pg.query(
-        'SELECT code, name FROM assistant_plans WHERE code = $1 AND is_active AND price_vnd > 0',
+        'SELECT code, name, price_vnd FROM assistant_plans WHERE code = $1 AND is_active AND price_vnd > 0',
         [input.plan_code],
     )).rows[0];
     if (!plan) throw httpError(400, 'PLAN_NOT_GIFTABLE', 'Chỉ tặng được gói trả phí đang bán.');
     const result = await inTransaction(app, async (client) => {
         const account = await lockAccount(client, accountId);
         if (account.status === 'pending_deletion') throw httpError(409, 'ACCOUNT_NOT_ACTIVE', 'Tài khoản đang chờ xóa.');
-        const before = (await client.query(
-            'SELECT plan_code, expires_at FROM account_plans WHERE account_id = $1 AND expires_at > NOW()',
-            [accountId],
-        )).rows[0];
-        const expiresAt = await extendPlan(client, accountId, plan.code, { days: input.days });
+        const before = await activePaidPlan(client, accountId);
+        if (before && belowPlan(before, Number(plan.price_vnd))) {
+            throw httpError(409, 'PLAN_GIFT_LOWER',
+                `Tài khoản đang dùng gói ${before.name} đến ${vietnamDate(before.expires_at)}; chỉ tặng được gói này hoặc gói cao hơn.`);
+        }
+        const { expiresAt } = await extendPlan(client, accountId, plan.code, { days: input.days });
         await recordAdminAction(client, {
             actor: by, action: 'plan.gifted', targetAccountId: accountId, targetEmail: account.email,
             reason: input.reason,
             details: {
                 plan_code: plan.code, plan_name: plan.name, days: input.days, expires_at: expiresAt.toISOString(),
-                before: before ? { plan_code: before.plan_code, expires_at: iso(before.expires_at) } : null,
+                before: before ? { plan_code: before.code, expires_at: iso(before.expires_at) } : null,
             },
         });
         return expiresAt;

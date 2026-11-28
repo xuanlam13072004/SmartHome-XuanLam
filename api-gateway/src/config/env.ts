@@ -54,8 +54,10 @@ const envSchema = z.object({
     // and the most Open-Meteo calls a day (free limit 10,000).
     WEATHER_REFRESH_MINUTES: z.coerce.number().int().min(15).max(180).default(30),
     WEATHER_DAILY_CALL_LIMIT: z.coerce.number().int().min(0).max(100000).default(8000),
-    // Payments (docs/architecture/payments.md): off · mock (no real money, for testing) · bank (VietQR).
-    PAYMENT_MODE: z.enum(['off', 'mock', 'bank']).default('off'),
+    // Payments (docs/architecture/payments.md): off · bank (VietQR to the account below,
+    // confirmed by the SePay webhook or by staff after the customer's "Tôi đã chuyển khoản").
+    // Without PAYMENT_BANK_BIN and PAYMENT_BANK_ACCOUNT, bank means off.
+    PAYMENT_MODE: z.enum(['off', 'bank']).default('bank'),
     // Receiving account: NAPAS BIN of the bank (6 digits), account number, holder, bank name to show.
     PAYMENT_BANK_BIN: z.string().regex(/^(\d{6})?$/).default(''),
     PAYMENT_BANK_ACCOUNT: z.string().regex(/^[0-9A-Za-z]{0,19}$/).default(''),

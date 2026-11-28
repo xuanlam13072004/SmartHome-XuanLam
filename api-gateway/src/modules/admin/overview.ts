@@ -83,15 +83,15 @@ export async function adminOverview(app: FastifyInstance) {
                  GROUP BY plan.code, plan.name, plan.position ORDER BY plan.position`,
             ),
             pg.query(
-                `SELECT COALESCE(sum(received_vnd) FILTER (WHERE paid_via <> 'mock'), 0)::bigint AS amount,
-                        count(*) FILTER (WHERE paid_via <> 'mock')::int AS orders,
-                        count(*) FILTER (WHERE paid_via = 'mock')::int AS mock_orders
-                 FROM payment_orders WHERE status = 'paid' AND paid_at >= $1`,
+                // 'mock': paid by the test mode removed in schema 216, not money.
+                `SELECT COALESCE(sum(received_vnd), 0)::bigint AS amount, count(*)::int AS orders
+                 FROM payment_orders WHERE status = 'paid' AND paid_via <> 'mock' AND paid_at >= $1`,
                 [monthStart],
             ),
             pg.query(
-                `SELECT count(*) FILTER (WHERE status = 'review')::int AS review,
-                        count(*) FILTER (WHERE status = 'pending' AND expires_at > NOW())::int AS pending
+                `SELECT count(*) FILTER (WHERE reported_at IS NOT NULL)::int AS reported,
+                        count(*) FILTER (WHERE status = 'review' AND reported_at IS NULL)::int AS review,
+                        count(*) FILTER (WHERE status = 'pending' AND reported_at IS NULL AND expires_at > NOW())::int AS pending
                  FROM payment_orders WHERE status IN ('pending', 'review')`,
             ),
             pg.query(
@@ -138,7 +138,7 @@ export async function adminOverview(app: FastifyInstance) {
                 mode: env.PAYMENT_MODE,
                 revenue_month_vnd: Number(revenue.rows[0].amount),
                 paid_orders_month: revenue.rows[0].orders as number,
-                mock_orders_month: revenue.rows[0].mock_orders as number,
+                reported: open.rows[0].reported as number,
                 review: open.rows[0].review as number,
                 pending: open.rows[0].pending as number,
                 unmatched_30d: unmatched.rows[0].count as number,

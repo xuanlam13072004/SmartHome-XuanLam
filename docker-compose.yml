@@ -172,9 +172,10 @@ services:
       WEATHER_MODE: ${WEATHER_MODE:-live}
       WEATHER_REFRESH_MINUTES: ${WEATHER_REFRESH_MINUTES:-30}
       WEATHER_DAILY_CALL_LIMIT: ${WEATHER_DAILY_CALL_LIMIT:-8000}
-      # Payments (docs/architecture/payments.md). mock = no real money (testing);
-      # bank = VietQR to the account below, confirmed by the SePay webhook or by hand.
-      PAYMENT_MODE: ${PAYMENT_MODE:-mock}
+      # Payments (docs/architecture/payments.md): bank = VietQR to the account below
+      # (payments stay off until PAYMENT_BANK_BIN and PAYMENT_BANK_ACCOUNT are set),
+      # confirmed by the SePay webhook or by staff in the Admin Console; off = none.
+      PAYMENT_MODE: ${PAYMENT_MODE:-bank}
       PAYMENT_BANK_BIN: ${PAYMENT_BANK_BIN:-}
       PAYMENT_BANK_ACCOUNT: ${PAYMENT_BANK_ACCOUNT:-}
       PAYMENT_ACCOUNT_NAME: ${PAYMENT_ACCOUNT_NAME:-}

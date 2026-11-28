@@ -5,6 +5,7 @@ import { httpError } from '../../utils/httpError';
 import { createDeviceOperation } from '../device/service';
 import { startRun } from '../scenes/runs';
 import { paymentsAvailable } from '../payments/service';
+import { vietnamDate } from '../push/labels';
 import { clearVoiceFailures, recordVoiceFailure, voiceLockState } from '../voice/lockout';
 import { weatherEnabled, weatherForAccount } from '../weather/service';
 import { loadHomeContext, withAccount } from './context';
@@ -179,6 +180,13 @@ async function answerFromFacts(
 
 const PAYMENTS_CLOSED = 'Hiện ứng dụng chưa mở thanh toán nên chưa mua gói được. Bạn vẫn dùng gói hiện tại bình thường.';
 
+/** offer_plan named a plan below the paid one the account has (not sold until it ends). */
+function lowerPlanLine(current: { name: string; expires_at: string | null }): string {
+    const until = current.expires_at ? ` đến ${vietnamDate(current.expires_at)}` : '';
+    return `Bạn đang dùng gói ${current.name}${until} nên chưa mua được gói thấp hơn. `
+        + 'Bây giờ bạn có thể gia hạn hoặc nâng cấp; khi gói hiện tại hết hạn thì gói nào cũng mua được.';
+}
+
 /** Why spoken commands are refused; null when the speaker may give them. */
 async function voiceGate(app: FastifyInstance, accountId: string, voice: VoiceInput): Promise<string | null> {
     const lock = await voiceLockState(app, accountId);
@@ -231,7 +239,10 @@ export async function runAssistantTurn(
     let outcome: TurnOutcome;
     const voiceVerified = input.voice?.verification ? input.voice.verification.accepted : null;
     const offer = !plan.blocked && plan.offer && payments ? offerView(plan.offer) : null;
-    const offerText = plan.blocked || !plan.offer ? null : offer ? offerLine(offer, quota.plan.code) : PAYMENTS_CLOSED;
+    const lowerOffer = !plan.blocked && !plan.offer && plan.dropped.some(item => item.name === 'offer_plan' && item.reason === 'lower_plan');
+    const offerText = plan.blocked ? null
+        : plan.offer ? (offer ? offerLine(offer, quota.plan.code) : PAYMENTS_CLOSED)
+            : lowerOffer ? lowerPlanLine(quota.plan) : null;
     // A draft is only shown; the user saves it (POST /assistant/drafts/:id/save).
     const draft = !plan.blocked && plan.draft ? await storeDraft(app, accountId, plan.draft) : null;
     const extras = [offerText, draft ? draftReply(draft) : null].filter((item): item is string => Boolean(item));

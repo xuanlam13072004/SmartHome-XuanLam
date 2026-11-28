@@ -68,7 +68,7 @@ export async function fixtureContext(): Promise<HomeContext> {
         now: new Date('2026-11-21T13:40:00Z'),
     });
     return withAccount(home, {
-        plan: { code: 'free', name: 'Miễn phí', monthly_tokens: 100_000, expires_at: null },
+        plan: { code: 'free', name: 'Miễn phí', monthly_tokens: 100_000, price_vnd: 0, expires_at: null },
         used_tokens: 82_000,
         resets_at: '2026-11-30T17:00:00.000Z',
         plans: FIXTURE_PLANS,

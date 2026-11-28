@@ -36,7 +36,9 @@ App và backend không phân biệt thiết bị thật hay ảo.
    - Simulator: `FACTORY_API_KEY` ngẫu nhiên ≥ 32 ký tự (API xưởng,
      `docs/architecture/mqtt-security.md`);
    - trợ lý: `GEMINI_API_KEY` (Google AI Studio; để trống = tắt trợ lý);
-   - thanh toán: mặc định `PAYMENT_MODE=mock` (không tiền thật); tiền thật xem
+   - thanh toán: chỉ bật khi điền tài khoản nhận tiền (`PAYMENT_BANK_BIN`,
+     `PAYMENT_BANK_ACCOUNT`, `PAYMENT_ACCOUNT_NAME`, `PAYMENT_BANK_NAME`); không có SePay
+     thì khách bấm "Tôi đã chuyển khoản" và kế toán xác nhận trên Admin Console, xem
      `docs/architecture/payments.md`;
    - thời tiết: mặc định `WEATHER_MODE=live` (Open-Meteo, miễn phí, không cần khóa);
      `mock` = đặt thời tiết giả lập trong Admin Console để demo, `off` = tắt

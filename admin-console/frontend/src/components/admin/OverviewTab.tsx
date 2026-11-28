@@ -45,7 +45,8 @@ export function OverviewTab({ onOpenPayments }: { onOpenPayments?: () => void })
   }
 
   const { accounts, devices, payments, assistant, daily } = data
-  const waiting = payments.review + payments.pending
+  const waiting = payments.reported + payments.review + payments.pending
+  const attention = payments.reported > 0 || payments.review > 0 || payments.unmatched_30d > 0
   return (
     <div className="admin-overview">
       {error && <p className="notice notice--error" role="alert">{error}</p>}
@@ -56,18 +57,18 @@ export function OverviewTab({ onOpenPayments }: { onOpenPayments?: () => void })
         <Metric label="Thiết bị đã gắn" note={`${formatNumber(devices.online)} đang trực tuyến`} value={formatNumber(devices.total)} />
         <Metric
           label="Doanh thu tháng này"
-          note={`${formatNumber(payments.paid_orders_month)} đơn${payments.mock_orders_month ? ` · ${formatNumber(payments.mock_orders_month)} đơn thử không tính` : ''}`}
+          note={`${formatNumber(payments.paid_orders_month)} đơn`}
           value={formatVnd(payments.revenue_month_vnd)}
         />
         <Metric
           label="Đơn cần xem"
-          note={`${formatNumber(payments.review)} thiếu tiền · ${formatNumber(payments.unmatched_30d)} giao dịch chưa khớp`}
-          tone={payments.review > 0 || payments.unmatched_30d > 0 ? 'error' : undefined}
+          note={`${formatNumber(payments.reported)} chờ xác nhận · ${formatNumber(payments.review)} thiếu tiền · ${formatNumber(payments.unmatched_30d)} giao dịch chưa khớp`}
+          tone={attention ? 'error' : undefined}
           value={formatNumber(waiting)}
         />
         <Metric
           label="Giao dịch SePay tháng này"
-          note={payments.mode === 'bank' ? 'Gói miễn phí của SePay có hạn mức' : payments.mode === 'mock' ? 'Đang ở chế độ thử, tiền không thật' : 'Thanh toán đang tắt'}
+          note={payments.mode === 'bank' ? 'Gói miễn phí của SePay có hạn mức' : 'Thanh toán đang tắt'}
           tone={payments.sepay_used >= payments.sepay_limit - 5 ? 'error' : undefined}
           value={`${formatNumber(payments.sepay_used)} / ${formatNumber(payments.sepay_limit)}`}
         />
@@ -77,9 +78,11 @@ export function OverviewTab({ onOpenPayments }: { onOpenPayments?: () => void })
           value={formatNumber(assistant.tokens_month)}
         />
       </dl>
-      {(payments.review > 0 || payments.unmatched_30d > 0) && (
+      {attention && (
         <p className="notice notice--warning">
-          Có đơn thiếu tiền hoặc tiền chưa khớp đơn nào.{' '}
+          {payments.reported > 0
+            ? `${formatNumber(payments.reported)} khách báo đã chuyển khoản, đang chờ xác nhận.`
+            : 'Có đơn thiếu tiền hoặc tiền chưa khớp đơn nào.'}{' '}
           {onOpenPayments && <button className="button button--quiet button--compact" onClick={onOpenPayments} type="button">Mở Thanh toán</button>}
         </p>
       )}

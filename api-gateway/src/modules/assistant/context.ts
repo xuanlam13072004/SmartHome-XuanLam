@@ -5,6 +5,7 @@ import { eventLabel, stateName, valueLabel } from '../automations/labels';
 import { NOTIFICATION_SEVERITIES } from '../../../../shared/notification-categories';
 import { chartMeasures, type ChartMeasure } from '../device/stats';
 import { instanceLabel, isProtectedOperation, mayRun, operationLabel, sceneActionProblem } from '../scenes/actions';
+import { belowPlan } from '../payments/service';
 import { listScenes } from '../scenes/service';
 import { HISTORY_DAYS, isoDay, UNIT_LABELS } from './history';
 import { TEMPERATURE_RANGE, WEATHER_CONDITIONS } from '../weather/forecast';
@@ -123,6 +124,8 @@ export interface HomeContext {
     scenes: AssistantScene[];
     /** Plans offer_plan may propose; empty when payments are off. */
     plans: PurchasablePlan[];
+    /** Paid plans below the one the account has now: not sold until it ends (payments.md). */
+    lowerPlans: string[];
     automations: AssistantAutomation[];
     history: HistoryDevice[];
     /** When this context was built (periods like "hôm qua" are counted from it). */
@@ -407,6 +410,7 @@ export function buildHomeContext(input: {
         events,
         scenes,
         plans: [],
+        lowerPlans: [],
         automations,
         history,
         now,
@@ -426,7 +430,8 @@ export function buildHomeContext(input: {
 
 /** What the account has and could buy, for advice and for checking offer_plan. */
 export interface AccountInfo {
-    plan: { code: string; name: string; monthly_tokens: number; expires_at: string | null };
+    /** expires_at is set only for a paid plan that still runs. */
+    plan: { code: string; name: string; monthly_tokens: number; price_vnd: number; expires_at: string | null };
     used_tokens: number;
     resets_at: string;
     plans: Array<{ code: string; name: string; monthly_tokens: number; price_vnd: number; price_12m_vnd: number | null }>;
@@ -444,9 +449,11 @@ const vietnamDay = (iso: string) => new Intl.DateTimeFormat('en-CA', {
 }).format(new Date(iso));
 
 export function withAccount(context: HomeContext, account: AccountInfo): HomeContext {
+    const current = account.plan.expires_at ? account.plan : null;
+    const lower = (plan: AccountInfo['plans'][number]) => plan.price_vnd > 0 && belowPlan(current, plan.price_vnd);
     return {
         ...context,
-        plans: account.plans.filter(plan => plan.price_vnd > 0).map(plan => ({
+        plans: account.plans.filter(plan => plan.price_vnd > 0 && !lower(plan)).map(plan => ({
             code: plan.code,
             name: plan.name,
             prices: [
@@ -454,6 +461,7 @@ export function withAccount(context: HomeContext, account: AccountInfo): HomeCon
                 { months: 12 as const, amount_vnd: yearPrice(plan) },
             ],
         })),
+        lowerPlans: account.plans.filter(lower).map(plan => plan.code),
         data: {
             ...context.data,
             account: {
@@ -471,6 +479,8 @@ export function withAccount(context: HomeContext, account: AccountInfo): HomeCon
                     about_questions_per_month: Math.floor(plan.monthly_tokens / TOKENS_PER_TURN),
                     price_1_month_vnd: plan.price_vnd,
                     price_12_months_vnd: plan.price_vnd > 0 ? yearPrice(plan) : null,
+                    // Below the paid plan the account has: sold again once it ends.
+                    ...(lower(plan) ? { can_buy: false } : {}),
                 })),
             },
         },

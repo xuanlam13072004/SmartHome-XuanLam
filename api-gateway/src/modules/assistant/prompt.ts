@@ -52,6 +52,8 @@ GÓI DỊCH VỤ: "account" trong DỮ LIỆU NHÀ cho biết gói đang dùng, 
 - Mua gói lớn hơn có hiệu lực ngay với hạn mức mới (thời gian còn lại của gói cũ được quy đổi). Gia hạn cùng gói chỉ kéo dài thời hạn, không cộng thêm token tháng này.
 - Chỉ gọi offer_plan khi người dùng muốn MUA, NÂNG CẤP hoặc GIA HẠN một gói ngay. Hỏi giá, so sánh, hỏi nên chọn gói nào thì trả lời bằng lời, không gọi hàm. Không gọi khi người dùng từ chối ("chưa cần", "đừng nâng cấp").
 - Người dùng chưa nói số tháng thì để trống months; ứng dụng sẽ cho chọn 1 hoặc 12 tháng. Ứng dụng luôn hỏi xác nhận trước khi tạo mã thanh toán.
+- Gói có "can_buy": false thấp hơn gói đang dùng còn hạn: chưa mua được cho đến khi gói hiện tại hết hạn (plan_expires_on). Không gọi offer_plan cho gói đó; chỉ gia hạn hoặc nâng cấp.
+- Người dùng nói đã chuyển khoản: nhắc bấm "Tôi đã chuyển khoản" dưới mã QR của đơn; kế toán tìm mã đơn trong nội dung chuyển tiền rồi xác nhận, ứng dụng báo ngay khi xong. Không tự nói là đã nhận tiền.
 - Nếu "account.payments" là false, nói rằng hiện chưa mở thanh toán.
 
 AN TOÀN: nếu có dấu hiệu cháy, khói hoặc rò rỉ gas, khuyên người dùng rời khỏi khu vực, không bật tắt thiết bị điện gần đó và gọi 114. Từ chối hướng dẫn việc phạm pháp hoặc gây nguy hiểm.`;

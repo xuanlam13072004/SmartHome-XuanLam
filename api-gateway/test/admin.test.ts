@@ -94,7 +94,7 @@ test.describe('administration API', { skip: skipWithoutMongo }, () => {
     }
 
     test.before(async () => {
-        Object.assign(env, { ADMIN_API_KEY: KEY, PAYMENT_MODE: 'mock' });
+        Object.assign(env, { ADMIN_API_KEY: KEY, PAYMENT_MODE: 'bank', PAYMENT_BANK_BIN: '970422', PAYMENT_BANK_ACCOUNT: '0123456789' });
         db = await createTestDatabase();
         mongo = await new MongoClient(TEST_MONGO_URL).connect();
         app = await buildTestApp(
@@ -265,6 +265,12 @@ test.describe('administration API', { skip: skipWithoutMongo }, () => {
         assert.ok(paid.items.some((item: any) => item.id === customer.id));
         const plans = (await admin('GET', '/admin/plans')).json().plans;
         assert.deepEqual(plans.map((item: any) => item.code), ['basic', 'pro']);
+
+        // Up, never down while the paid plan runs.
+        assert.equal((await admin('POST', `/admin/accounts/${customer.id}/gift-plan`, { plan_code: 'pro', days: 5, reason })).statusCode, 200);
+        const lower = await admin('POST', `/admin/accounts/${customer.id}/gift-plan`, { plan_code: 'basic', days: 5, reason });
+        assert.equal(lower.statusCode, 409);
+        assert.equal(lower.json().error.code, 'PLAN_GIFT_LOWER');
     });
 
     test('confirms and cancels orders with a reason, like the CLI', async () => {
@@ -282,8 +288,18 @@ test.describe('administration API', { skip: skipWithoutMongo }, () => {
         const paidTab = (await admin('GET', '/admin/payments?tab=paid')).json();
         assert.ok(paidTab.items.some((item: any) => item.code === first.code && item.paid_via === 'manual'));
 
+        // "Tôi đã chuyển khoản": first in the list, then cancelled with a reason the customer reads.
         const second = (await call(buyer, 'POST', '/payments/orders', { plan_code: 'pro', months: 1 })).json().order;
-        assert.equal((await admin('POST', `/admin/payments/${second.code}/cancel`, { reason: 'Khách đặt nhầm' })).json().order.status, 'cancelled');
+        assert.equal((await call(buyer, 'POST', `/payments/orders/${second.code}/report`)).json().order.status, 'reported');
+        const waiting = (await admin('GET', '/admin/payments')).json();
+        assert.equal(waiting.tab, 'reported', 'reported orders come first');
+        const listed = waiting.items.find((item: any) => item.code === second.code);
+        assert.ok(listed?.reported_at);
+        assert.ok(waiting.counts.reported >= 1);
+        assert.ok(!(await admin('GET', '/admin/payments?tab=pending')).json().items.some((item: any) => item.code === second.code));
+        const cancelled = (await admin('POST', `/admin/payments/${second.code}/cancel`, { reason: 'Chưa thấy tiền về với mã đơn này' })).json();
+        assert.equal(cancelled.order.status, 'cancelled');
+        assert.equal(cancelled.order.staff_note, 'Chưa thấy tiền về với mã đơn này');
         assert.equal((await admin('POST', `/admin/payments/${second.code}/cancel`, { reason: 'Khách đặt nhầm' })).statusCode, 409);
 
         const log = (await admin('GET', `/admin/audit?account_id=${buyer.id}`)).json();

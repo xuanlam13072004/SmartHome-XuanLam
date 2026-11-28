@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-11-27 (mục đầu: broker EMQX, API xưởng, Simulator đứng ngoài hệ thống). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-11-29 (mục đầu: thanh toán không còn chế độ thử, "Tôi đã chuyển khoản", trợ lý chỉ đọc to khi được bảo; tiếp theo: broker EMQX, API xưởng, Simulator đứng ngoài hệ thống). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -13,6 +13,31 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 5. Khi test simulator, dùng DB/test data được giới hạn rõ ràng; không để lại user, device, file video hoặc dữ liệu rác trong hệ thống người dùng.
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
+
+## Thay đổi ngày 2026-11-29: thanh toán như thật, đọc to theo lựa chọn
+
+Người dùng muốn app "như thật": QR thật trong chat, không có nút giả lập; chưa
+dùng SePay thì khách báo đã chuyển và kế toán xác nhận trên Admin Console (người
+dùng bỏ ý gửi ảnh biên lai: mã đơn trong nội dung chuyển tiền là đủ).
+
+- **Bỏ chế độ thử** `PAYMENT_MODE=mock`, route `/simulate`, nút "Giả lập đã thanh
+  toán". Chỉ còn `bank` (mặc định; thiếu `PAYMENT_BANK_BIN`/`PAYMENT_BANK_ACCOUNT` thì
+  coi như tắt, Gateway log lúc khởi động) và `off`. Đơn cũ `paid_via='mock'` không tính doanh thu.
+- **"Tôi đã chuyển khoản"** (migration 216 `reported_at`, `staff_note`,
+  `applied_plan_code`; `POST /payments/orders/:code/report`): đơn đã báo không hết hạn,
+  khách không tự hủy, không tạo đơn mới được cho đến khi kế toán xác nhận hoặc hủy.
+  Console → Thanh toán có tab đầu **Chờ xác nhận** (tự làm mới 30 s, chép mã); hủy thì
+  lý do thành `staff_note`, khách thấy trong app, chat và thông báo đẩy. Xác nhận thiếu
+  tiền thì bỏ cờ báo, khách chuyển nốt rồi báo lại.
+- **Không bán gói thấp hơn khi gói trả phí còn hạn**: `createOrder` 409
+  `PAYMENT_PLAN_LOWER`, `/payments/options` chỉ trả gói mua được, trợ lý đánh dấu
+  `can_buy: false` và server chặn `offer_plan` (lý do `lower_plan`, câu trả lời do server
+  viết), tặng gói thấp hơn 409 `PLAN_GIFT_LOWER`. Tiền về muộn cho đơn gói thấp (đơn
+  cũ bị thay) thì cộng thêm thời gian cho gói cao đang dùng theo giá trị tiền.
+- **Trợ lý đọc to**: mặc định không đọc; nút loa trên từng câu trả lời; công tắc trên
+  thanh tiêu đề "tự đọc câu trả lời" được nhớ (`LocalPreferences`).
+- Thử: điền tài khoản của chính mình vào `.env`, tạo đơn, bấm "Tôi đã chuyển khoản",
+  xác nhận trên Console (`docs/architecture/payments.md`, mục Testing without spending).
 
 ## Thay đổi ngày 2026-11-27: broker EMQX, API xưởng, Simulator đứng ngoài hệ thống
 

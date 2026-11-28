@@ -12,6 +12,8 @@ export function ReasonDialog({
   confirmLabel,
   danger,
   ready = true,
+  reasonLabel = 'Lý do (ghi vào nhật ký quản trị)',
+  reasonPlaceholder = 'Ví dụ: khách báo bị lộ mật khẩu qua tổng đài',
   onCancel,
   onConfirm,
   children,
@@ -23,6 +25,9 @@ export function ReasonDialog({
   danger?: boolean
   /** False while the extra fields are incomplete. */
   ready?: boolean
+  /** When the reason is also shown to someone (the customer of a cancelled order). */
+  reasonLabel?: string
+  reasonPlaceholder?: string
   onCancel: () => void
   onConfirm: (reason: string) => Promise<void>
   children?: ReactNode
@@ -64,11 +69,11 @@ export function ReasonDialog({
         <div className="admin-dialog__description">{description}</div>
         {children}
         <label className="field">
-          <span>Lý do (ghi vào nhật ký quản trị)</span>
+          <span>{reasonLabel}</span>
           <textarea
             maxLength={300}
             onChange={(event) => setReason(event.target.value)}
-            placeholder="Ví dụ: khách báo bị lộ mật khẩu qua tổng đài"
+            placeholder={reasonPlaceholder}
             required
             rows={3}
             value={reason}

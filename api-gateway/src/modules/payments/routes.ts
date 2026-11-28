@@ -1,16 +1,18 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { env } from '../../config/env';
 import { typedRouteConfig } from '../../plugins/validation';
 import { httpError } from '../../utils/httpError';
 import {
+    bankConfigured,
     cancelOrder,
     createOrder,
     getOrder,
     handleSepayTransaction,
     listOrders,
     paymentOptions,
+    reportOrder,
     sepayConfigured,
-    simulatePayment,
     verifySepayRequest,
 } from './service';
 
@@ -27,12 +29,16 @@ const createOrderSchema = z.object({
 /**
  * Payments for assistant plans (docs/architecture/payments.md). The app
  * creates an order, shows its VietQR and watches its status; the bank
- * notification arrives through the SePay webhook.
+ * notification arrives through the SePay webhook, or the customer reports the
+ * transfer and staff confirm it.
  */
 const paymentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
+    if (env.PAYMENT_MODE === 'bank' && !bankConfigured()) {
+        app.log.warn('Payments are off: set PAYMENT_BANK_BIN and PAYMENT_BANK_ACCOUNT in the root .env (docs/architecture/payments.md)');
+    }
     app.get('/payments/options', {
         preHandler: [app.authenticate],
-    }, async () => ({ success: true, ...(await paymentOptions(app)) }));
+    }, async (request) => ({ success: true, ...(await paymentOptions(app, accountIdOf(request))) }));
 
     app.post('/payments/orders', {
         preHandler: [app.authenticate],
@@ -60,11 +66,11 @@ const paymentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         return { success: true };
     });
 
-    // PAYMENT_MODE=mock only: "pays" without money, for testing.
-    app.post('/payments/orders/:code/simulate', {
+    // "Tôi đã chuyển khoản": the order waits for staff (Admin Console → Thanh toán).
+    app.post('/payments/orders/:code/report', {
         preHandler: [app.authenticate],
         config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
-    }, async (request) => ({ success: true, order: await simulatePayment(app, accountIdOf(request), codeOf(request)) }));
+    }, async (request) => ({ success: true, order: await reportOrder(app, accountIdOf(request), codeOf(request)) }));
 
     // SePay → here. Its own context keeps the raw body, which the HMAC signature covers.
     await app.register(async (hook) => {

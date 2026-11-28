@@ -28,6 +28,7 @@ export const accountStatusTone = (status: AccountStatus): 'online' | 'error' | '
 
 export const orderStatusLabel: Record<AdminOrder['status'], string> = {
   pending: 'Chờ chuyển khoản',
+  reported: 'Khách báo đã chuyển',
   expired: 'QR hết hạn',
   review: 'Thiếu tiền',
   paid: 'Đã trả',
@@ -37,7 +38,7 @@ export const orderStatusLabel: Record<AdminOrder['status'], string> = {
 export const paidViaLabel: Record<NonNullable<AdminOrder['paid_via']>, string> = {
   sepay: 'SePay',
   manual: 'Xác nhận tay',
-  mock: 'Thử nghiệm',
+  mock: 'Thử nghiệm (cũ)',
 }
 
 export const transferOutcomeLabel: Record<string, string> = {

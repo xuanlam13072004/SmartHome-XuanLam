@@ -287,8 +287,8 @@ test.describe('assistant', { skip: skipWithoutMongo }, () => {
 
     test('the model reads the plan and usage; a plan offer waits for the user to confirm in the app', async () => {
         const user = await signUp(app);
-        const mode = env.PAYMENT_MODE;
-        env.PAYMENT_MODE = 'mock';
+        const saved = { mode: env.PAYMENT_MODE, bin: env.PAYMENT_BANK_BIN, account: env.PAYMENT_BANK_ACCOUNT };
+        Object.assign(env, { PAYMENT_MODE: 'bank', PAYMENT_BANK_BIN: '970422', PAYMENT_BANK_ACCOUNT: '0123456789' });
         try {
             let account: any;
             gemini = (said, home) => {
@@ -337,8 +337,25 @@ test.describe('assistant', { skip: skipWithoutMongo }, () => {
             )).rows;
             assert.deepEqual(turns.map(row => row.outcome), ['confirm', 'confirm', 'confirm', 'clarify', 'chat']);
             assert.deepEqual(turns[0].actions, [{ kind: 'offer', plan: 'basic', months: 1 }]);
+
+            // A paid Nâng cao still running: Cơ bản is not sold, whatever the model proposes.
+            env.PAYMENT_MODE = 'bank';
+            await db.pool.query(
+                `INSERT INTO account_plans (account_id, plan_code, started_at, expires_at)
+                 VALUES ($1, 'pro', NOW(), NOW() + interval '20 days')`,
+                [user.id],
+            );
+            gemini = (said, home) => {
+                account = home.account;
+                return { body: call(user, 'offer_plan', { plan_code: 'basic', months: '1', quote: said }) };
+            };
+            const lower = (await message(user, 'mua gói cơ bản 1 tháng')).json();
+            assert.equal(lower.offer, null);
+            assert.match(lower.reply, /^Bạn đang dùng gói Nâng cao đến \d{2}\/\d{2}\/\d{4} nên chưa mua được gói thấp hơn\./);
+            assert.equal(account.plans.find((plan: any) => plan.code === 'basic').can_buy, false);
+            assert.equal(account.plans.find((plan: any) => plan.code === 'pro').can_buy, undefined);
         } finally {
-            env.PAYMENT_MODE = mode;
+            Object.assign(env, { PAYMENT_MODE: saved.mode, PAYMENT_BANK_BIN: saved.bin, PAYMENT_BANK_ACCOUNT: saved.account });
         }
     });
 

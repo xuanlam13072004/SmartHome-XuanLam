@@ -39,7 +39,7 @@ export const giftPlanSchema = z.object({
 
 export const listPaymentsSchema = z.object({
     query: z.object({
-        tab: z.enum(PAYMENT_TABS).default('review'),
+        tab: z.enum(PAYMENT_TABS).default('reported'),
         page,
         page_size: pageSize,
     }),

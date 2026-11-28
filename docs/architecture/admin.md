@@ -150,7 +150,7 @@ Simulator section is hidden (503 `SIMULATOR_NOT_CONFIGURED`).
 |---|---|---|---|
 | **Vận hành** · Tổng quan | `overview.view` | Accounts (new today / 7 days, active 7 days, locked), devices and online, revenue this month (mock orders not counted), orders to look at, SePay transactions vs limit, assistant tokens; 30-day columns: new accounts, revenue, assistant tokens; devices per product, accounts per plan. Cached 60 s, refreshed every minute. | — |
 | Tài khoản khách | `accounts.view` | Search by e-mail, name or device MAC; filters locked / paid plan. Detail: plan and usage, smart features, devices (owned and shared, online), open sessions, last orders, the account's admin log (with `audit.view`). | Lock / unlock, sign out everywhere (`accounts.manage`); give or extend a plan (`plans.gift`) |
-| Thanh toán | `payments.view` | Orders part paid, waiting (7 days), paid; transfers no order matched (30 days); SePay counter. | Confirm money received, cancel an order (`payments.manage`) |
+| Thanh toán | `payments.view` | **Chờ xác nhận** first (customers who tapped "Tôi đã chuyển khoản", oldest first, refreshed every 30 s, code to copy), then orders part paid, waiting (7 days), paid; transfers no order matched (30 days); SePay counter. | Confirm money received, cancel an order with a reason the customer reads (`payments.manage`) |
 | Trợ lý | `assistant.view` | Tokens and turns this month by plan, today vs the system ceiling, per day, outcomes, voice vs text, 20 heaviest accounts. | — |
 | Nhật ký | `audit.view` | Every change from the Console or the CLI, newest first, with reason and who did it; filter by action. | — |
 | **Simulator** · Kiểm thử tải, Thiết bị ảo, Người dùng ảo, Xưởng sản xuất, Hệ thống Simulator | `simulator.view` | The former Simulator dashboard (`device-simulator/README.md`). With view only, a banner says that buttons will be refused. | Everything with `simulator.manage` |
@@ -187,16 +187,22 @@ that is pending deletion.
 
 `POST /admin/accounts/:id/gift-plan {plan_code, days 1–366, reason}`, paid
 plans only. Same rule as a purchase (`payments/service.ts extendPlan`): the
-same active plan continues from its end; another plan starts now and converts
-the remaining time at the two monthly prices. No order or revenue is created.
+same active plan continues from its end; a higher plan starts now and converts
+the remaining time at the two monthly prices; a plan below the paid one the
+account has is refused (`409 PLAN_GIFT_LOWER`). No order or revenue is created.
 The customer's app gets the account event `plan_gifted` (snackbar, push
 "Bạn được tặng gói trợ lý") and the assistant's memory notes it.
 
 ### Payments
 
 The same functions as `node dist/tools/payments.js confirm|cancel`; the CLI
-writes to the log too (actor "Lệnh CLI"). Confirming records a manual
-transaction and pays or part-pays the order; cancelling tells the customer's app.
+writes to the log too (actor "Lệnh CLI"). Without SePay this is how every
+payment is confirmed: the customer taps "Tôi đã chuyển khoản", the order shows
+in **Chờ xác nhận**, and staff confirm once they see its code and amount in the
+bank's incoming transfers (docs/architecture/payments.md). Confirming records a
+manual transaction and pays or part-pays the order (a part payment ends the
+report); cancelling stores the reason as `staff_note`, which the customer reads
+in the app, the chat and a push.
 
 ## The log
 
@@ -246,7 +252,7 @@ Gateway (all behind the guard; permission in brackets):
 | GET | `/admin/accounts/:id` | [`accounts.view`] |
 | POST | `/admin/accounts/:id/disable` · `/enable` · `/sign-out` | [`accounts.manage`] `{reason}` |
 | POST | `/admin/accounts/:id/gift-plan` | [`plans.gift`] `{plan_code, days, reason}` |
-| GET | `/admin/payments?tab=review\|pending\|paid\|unmatched&page=` | [`payments.view`] |
+| GET | `/admin/payments?tab=reported\|review\|pending\|paid\|unmatched&page=` | [`payments.view`] (default `reported`) |
 | POST | `/admin/payments/:code/confirm` | [`payments.manage`] `{amount_vnd?, reason}` |
 | POST | `/admin/payments/:code/cancel` | [`payments.manage`] `{reason}` |
 | GET | `/admin/audit?action=&account_id=&staff_id=&page=` | [`audit.view`] |

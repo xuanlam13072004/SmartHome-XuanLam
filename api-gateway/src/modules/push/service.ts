@@ -177,8 +177,18 @@ export function accountPushFrom(parsed: any): { accountId: string; message: Push
                 const tag = `order:${text(order.code, 20)}`;
                 if (order.status === 'paid') {
                     const until = order.plan_expires_at ? ` đến ${vietnamDate(order.plan_expires_at)}` : '';
+                    // The plan the money went to (a higher plan the account had keeps going).
+                    const plan = text((order.applied_plan ?? order.plan)?.name, 40);
                     return {
-                        title: 'Thanh toán thành công', body: `Gói ${text(order.plan?.name, 40)} đã được kích hoạt${until}.`,
+                        title: 'Thanh toán thành công', body: `Gói ${plan} đã được kích hoạt${until}.`,
+                        route: '/profile/plans', channel: 'general', tag,
+                    };
+                }
+                // Staff cancelled it (the customer's own cancel is not announced).
+                if (order.status === 'cancelled' && order.staff_note) {
+                    return {
+                        title: 'Đơn hàng đã bị hủy',
+                        body: `Đơn ${text(order.code, 20)}: ${text(order.staff_note, 160)}`,
                         route: '/profile/plans', channel: 'general', tag,
                     };
                 }

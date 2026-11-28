@@ -527,10 +527,11 @@ export interface AdminOverview {
   devices: { total: number; online: number; by_product: Array<{ product_id: string; name: string; count: number }> }
   plans: Array<{ code: string; name: string; count: number }>
   payments: {
-    mode: 'off' | 'mock' | 'bank'
+    mode: 'off' | 'bank'
     revenue_month_vnd: number
     paid_orders_month: number
-    mock_orders_month: number
+    /** "Tôi đã chuyển khoản": waiting for staff to find the money. */
+    reported: number
     review: number
     pending: number
     unmatched_30d: number
@@ -568,12 +569,19 @@ export interface AdminOrder {
   months: number
   amount_vnd: number
   received_vnd: number
-  status: 'pending' | 'expired' | 'review' | 'paid' | 'cancelled'
+  status: 'pending' | 'reported' | 'expired' | 'review' | 'paid' | 'cancelled'
+  /** 'mock': the test mode removed in schema 216 (old orders only). */
   paid_via: 'sepay' | 'manual' | 'mock' | null
   created_at: string | null
   expires_at?: string | null
+  /** When the customer tapped "Tôi đã chuyển khoản". */
+  reported_at?: string | null
   paid_at: string | null
+  /** The plan the payment went to, when it differs from the order's (a higher plan kept going). */
+  applied_plan?: AdminPlanRef | null
   plan_expires_at?: string | null
+  /** Why staff cancelled it (the customer reads it). */
+  staff_note?: string | null
 }
 
 export interface AdminAuditItem {
@@ -603,7 +611,7 @@ export interface AdminGiftablePlan extends AdminPlanRef {
   price_vnd: number
 }
 
-export type AdminPaymentTab = 'review' | 'pending' | 'paid' | 'unmatched'
+export type AdminPaymentTab = 'reported' | 'review' | 'pending' | 'paid' | 'unmatched'
 
 export interface AdminTransfer {
   id: string
@@ -618,8 +626,8 @@ export interface AdminTransfer {
 }
 
 export interface AdminPayments extends Page<AdminOrder | AdminTransfer> {
-  mode: 'off' | 'mock' | 'bank'
-  counts: { review: number; pending: number; unmatched: number }
+  mode: 'off' | 'bank'
+  counts: { reported: number; review: number; pending: number; unmatched: number }
   sepay: { used: number; limit: number }
   tab: AdminPaymentTab
 }

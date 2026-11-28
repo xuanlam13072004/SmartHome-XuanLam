@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { cancelAdminPayment, confirmAdminPayment, fetchAdminPayments } from '../../api'
 import type { AdminOrder, AdminPayments, AdminPaymentTab, AdminTransfer } from '../../types'
+import { CopyButton } from '../CopyButton'
 import { EmptyState } from '../EmptyState'
 import { formatDate, formatNumber, readError } from '../format'
 import { Pager } from '../registry/Pager'
@@ -9,6 +10,7 @@ import { useConsole } from '../../console/ConsoleContext'
 import { ReasonDialog } from './ReasonDialog'
 
 const TABS: Array<{ id: AdminPaymentTab; label: string }> = [
+  { id: 'reported', label: 'Chờ xác nhận' },
   { id: 'review', label: 'Thiếu tiền' },
   { id: 'pending', label: 'Đang chờ (7 ngày)' },
   { id: 'paid', label: 'Đã trả' },
@@ -17,9 +19,16 @@ const TABS: Array<{ id: AdminPaymentTab; label: string }> = [
 
 type Pending = { kind: 'confirm' | 'cancel'; order: AdminOrder } | null
 
-/** "Thanh toán": orders to look at and transfers no order matched, with the two corrections. */
+/** How often the "Chờ xác nhận" list looks for new reports while it is open. */
+const REPORTED_REFRESH_MS = 30_000
+
+/**
+ * "Thanh toán": orders to look at and transfers no order matched, with the
+ * two corrections. "Chờ xác nhận" first: customers who tapped "Tôi đã chuyển
+ * khoản"; staff find the order code in the bank's incoming transfers.
+ */
 export function PaymentsTab({ onOpenAccount }: { onOpenAccount?: (account: { id: string; email: string }) => void }) {
-  const [tab, setTab] = useState<AdminPaymentTab>('review')
+  const [tab, setTab] = useState<AdminPaymentTab>('reported')
   const [page, setPage] = useState(1)
   const [data, setData] = useState<AdminPayments | null>(null)
   const [error, setError] = useState('')
@@ -41,6 +50,13 @@ export function PaymentsTab({ onOpenAccount }: { onOpenAccount?: (account: { id:
   useEffect(() => {
     void load()
   }, [load])
+
+  // New reports appear without reloading the page (not while a dialog is open).
+  useEffect(() => {
+    if (tab !== 'reported' || pending) return
+    const timer = window.setInterval(() => void load(), REPORTED_REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [load, pending, tab])
 
   const open = (kind: 'confirm' | 'cancel', order: AdminOrder) => {
     setAmount(String(order.amount_vnd - order.received_vnd))
@@ -71,13 +87,19 @@ export function PaymentsTab({ onOpenAccount }: { onOpenAccount?: (account: { id:
         </div>
         {data && (
           <p className="admin-inline-facts">
-            {data.mode === 'mock' ? 'Chế độ thử (tiền không thật)' : data.mode === 'bank' ? 'Chuyển khoản VietQR' : 'Thanh toán đang tắt'}
+            {data.mode === 'bank' ? 'Chuyển khoản VietQR' : 'Thanh toán đang tắt'}
             {' · '}SePay tháng này {formatNumber(data.sepay.used)} / {formatNumber(data.sepay.limit)} giao dịch
           </p>
         )}
       </div>
       {error && <p className="notice notice--error" role="alert">{error}</p>}
       {notice && <p className="notice notice--success" role="status">{notice}</p>}
+      {tab === 'reported' && (
+        <p className="admin-inline-facts">
+          Khách đã bấm "Tôi đã chuyển khoản". Mở ứng dụng ngân hàng, tìm khoản tiền vào có nội dung chứa mã đơn
+          và đúng số tiền rồi mới xác nhận. Không thấy tiền thì hủy đơn kèm lý do: khách sẽ đọc lý do đó.
+        </p>
+      )}
 
       {!data ? (
         <div className="registry-skeleton" aria-label="Đang tải thanh toán"><span /><span /></div>
@@ -114,14 +136,17 @@ export function PaymentsTab({ onOpenAccount }: { onOpenAccount?: (account: { id:
               <th scope="col">Tài khoản</th>
               <th scope="col">Đã nhận / giá</th>
               <th scope="col">Trạng thái</th>
-              <th scope="col">{tab === 'paid' ? 'Trả lúc' : 'Tạo lúc'}</th>
+              <th scope="col">{tab === 'paid' ? 'Trả lúc' : tab === 'reported' ? 'Báo lúc' : 'Tạo lúc'}</th>
               {actions && <th scope="col"><span className="visually-hidden">Thao tác</span></th>}
             </tr>
           </thead>
           <tbody>
             {(data.items as AdminOrder[]).map((order) => (
               <tr key={order.code}>
-                <td><code>{order.code}</code><small className="cell-muted"> · {order.plan.name} {order.months} tháng</small></td>
+                <td>
+                  <code>{order.code}</code><small className="cell-muted"> · {order.plan.name} {order.months} tháng</small>
+                  {tab === 'reported' && <CopyButton label="Chép mã" value={order.code} />}
+                </td>
                 <td>
                   {order.account && (onOpenAccount ? (
                     <button className="row-link" onClick={() => onOpenAccount(order.account!)} type="button">
@@ -130,8 +155,15 @@ export function PaymentsTab({ onOpenAccount }: { onOpenAccount?: (account: { id:
                   ) : <code>{order.account.email}</code>)}
                 </td>
                 <td>{formatVnd(order.received_vnd)} / {formatVnd(order.amount_vnd)}</td>
-                <td>{orderStatusLabel[order.status]}{order.paid_via ? ` · ${paidViaLabel[order.paid_via]}` : ''}</td>
-                <td className="cell-muted">{formatDate((tab === 'paid' ? order.paid_at : order.created_at) ?? '')}</td>
+                <td>
+                  {orderStatusLabel[order.status]}{order.paid_via ? ` · ${paidViaLabel[order.paid_via]}` : ''}
+                  {order.applied_plan && order.applied_plan.code !== order.plan.code && (
+                    <small className="cell-muted"> · cộng vào gói {order.applied_plan.name}</small>
+                  )}
+                </td>
+                <td className="cell-muted">
+                  {formatDate((tab === 'paid' ? order.paid_at : tab === 'reported' ? order.reported_at : order.created_at) ?? '')}
+                </td>
                 {actions && (
                   <td>
                     <div className="admin-row-actions">
@@ -177,7 +209,11 @@ export function PaymentsTab({ onOpenAccount }: { onOpenAccount?: (account: { id:
       <ReasonDialog
         confirmLabel="Hủy đơn"
         danger
-        description={pending ? <p>Đơn <code>{pending.order.code}</code> không nhận tiền nữa; app của khách được báo đơn đã hủy.</p> : null}
+        description={pending ? (
+          <p>
+            Đơn <code>{pending.order.code}</code> không nhận tiền nữa. App của khách được báo đơn đã hủy kèm lý do bên dưới.
+          </p>
+        ) : null}
         onCancel={() => setPending(null)}
         onConfirm={async (reason) => {
           if (!pending) return
@@ -187,6 +223,8 @@ export function PaymentsTab({ onOpenAccount }: { onOpenAccount?: (account: { id:
           await load()
         }}
         open={pending?.kind === 'cancel'}
+        reasonLabel="Lý do cho khách (khách đọc được, cũng ghi vào nhật ký)"
+        reasonPlaceholder="Ví dụ: chưa thấy khoản tiền có nội dung mã đơn này"
         title="Hủy đơn hàng?"
       />
     </div>

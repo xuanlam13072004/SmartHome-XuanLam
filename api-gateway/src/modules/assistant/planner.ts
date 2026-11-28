@@ -26,7 +26,7 @@ export type ProposedAction =
 
 export type DropReason =
     | 'unknown_function' | 'unknown_id' | 'quote_missing' | 'negated' | 'bad_value' | 'missing_value'
-    | 'too_many' | 'ambiguous' | 'not_buying' | 'protected_step';
+    | 'too_many' | 'ambiguous' | 'not_buying' | 'protected_step' | 'lower_plan';
 
 export interface DroppedCall {
     name: string;
@@ -186,7 +186,10 @@ export async function planTurn(generate: GenerateFn, input: PlanInput): Promise<
             const offered = context.plans.find(item => item.code === String(args.plan_code ?? ''));
             const months = args.months === undefined || args.months === null || args.months === ''
                 ? null : Number(args.months);
-            if (!offered) {
+            if (!offered && context.lowerPlans.includes(String(args.plan_code ?? ''))) {
+                // Below the paid plan the account has: the reply says when it can be bought.
+                plan.dropped.push({ name: call.name, reason: 'lower_plan' });
+            } else if (!offered) {
                 plan.dropped.push({ name: call.name, reason: 'unknown_id' });
             } else if (months !== null && months !== 1 && months !== 12) {
                 plan.dropped.push({ name: call.name, reason: 'bad_value' });

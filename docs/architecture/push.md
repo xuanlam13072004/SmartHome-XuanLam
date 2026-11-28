@@ -17,7 +17,7 @@ lock screen.
 | Device event, severity warning/critical | title = alert ("Khí gas vượt ngưỡng"), body = device name | `/device/<mac>` | `alerts` if critical, safety or security; else `general` |
 | Automation "gửi thông báo" | its title and body | `/profile/notifications` | `general` |
 | Security notice (voice lock) | "Cảnh báo bảo mật" | `/profile/voice` | `alerts` |
-| Payment paid / part paid | "Thanh toán thành công" / "Đã nhận một phần thanh toán" | `/profile/plans` | `general` |
+| Payment paid / part paid / cancelled by staff | "Thanh toán thành công" / "Đã nhận một phần thanh toán" / "Đơn hàng đã bị hủy" (staff's reason) | `/profile/plans` | `general` |
 | Sharing invitation / accepted | "Lời mời dùng chung thiết bị" … | `/profile/sharing` | `general` |
 | Plan ends in 3 days, 1 day, has ended | "Gói trợ lý sắp hết hạn" / "đã hết hạn" | `/assistant?renew=<plan>` (chat with a renewal offer) | `general` |
 

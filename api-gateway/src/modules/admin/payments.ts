@@ -1,30 +1,38 @@
 import type { FastifyInstance } from 'fastify';
 import type { PoolClient } from 'pg';
 import { env } from '../../config/env';
-import { cancelOrderByStaff, confirmOrderManually, orderView, sepayTransactionsThisMonth, type StaffAudit } from '../payments/service';
+import {
+    cancelOrderByStaff, confirmOrderManually, ORDER_COLUMNS, ORDER_FROM, orderView, sepayTransactionsThisMonth, type StaffAudit,
+} from '../payments/service';
 import { type AdminActor, recordAdminAction } from './audit';
 import { forgetOverview } from './overview';
 
 /**
  * "Thanh toán": orders to look at and bank transfers no order matched, with
- * the two corrections staff may make (the same functions the CLI uses).
+ * the two corrections staff may make (the same functions the CLI uses):
+ * confirm the money they see in the bank, or cancel the order with a reason
+ * the customer reads.
  */
 
-export const PAYMENT_TABS = ['review', 'pending', 'paid', 'unmatched'] as const;
+export const PAYMENT_TABS = ['reported', 'review', 'pending', 'paid', 'unmatched'] as const;
 export type PaymentTab = typeof PAYMENT_TABS[number];
 
-const ORDER_SELECT = `SELECT o.id, o.code, o.account_id, o.plan_code, p.name AS plan_name, o.months, o.amount_vnd, o.status,
-        o.expires_at, o.received_vnd, o.paid_at, o.paid_via, o.plan_expires_at, o.created_at,
-        a.email, count(*) OVER () AS total
-    FROM payment_orders AS o
-    JOIN assistant_plans AS p ON p.code = o.plan_code
+const ORDER_SELECT = `SELECT ${ORDER_COLUMNS}, a.email, count(*) OVER () AS total
+    FROM ${ORDER_FROM}
     JOIN accounts AS a ON a.id = o.account_id`;
 
+// Orders the customer reported as paid, whatever their QR time: staff look for the code in the bank.
+const REPORTED = `o.reported_at IS NOT NULL AND o.status IN ('pending', 'review')`;
+const PENDING = `o.status = 'pending' AND o.reported_at IS NULL AND o.created_at > NOW() - interval '7 days'`;
+const REVIEW = `o.status = 'review' AND o.reported_at IS NULL`;
+
 const ORDER_TABS: Record<Exclude<PaymentTab, 'unmatched'>, string> = {
+    // Oldest report first.
+    reported: `WHERE ${REPORTED} ORDER BY o.reported_at`,
     // Part paid: the customer sent less than the price.
-    review: `WHERE o.status = 'review' ORDER BY o.created_at DESC`,
+    review: `WHERE ${REVIEW} ORDER BY o.created_at DESC`,
     // Waiting for a transfer (a late one still pays an expired QR), last 7 days.
-    pending: `WHERE o.status = 'pending' AND o.created_at > NOW() - interval '7 days' ORDER BY o.created_at DESC`,
+    pending: `WHERE ${PENDING} ORDER BY o.created_at DESC`,
     paid: `WHERE o.status = 'paid' ORDER BY o.paid_at DESC`,
 };
 
@@ -41,8 +49,11 @@ function adminOrder(row: any) {
         paid_via: view.paid_via,
         created_at: view.created_at,
         expires_at: view.expires_at,
+        reported_at: view.reported_at,
         paid_at: view.paid_at,
+        applied_plan: view.applied_plan,
         plan_expires_at: view.plan_expires_at,
+        staff_note: view.staff_note,
     };
 }
 
@@ -50,9 +61,9 @@ export async function listPayments(app: FastifyInstance, query: { tab: PaymentTa
     const offset = (query.page - 1) * query.pageSize;
     const [summary, sepay, list] = await Promise.all([
         app.pg.query(
-            `SELECT (SELECT count(*)::int FROM payment_orders WHERE status = 'review') AS review,
-                    (SELECT count(*)::int FROM payment_orders
-                     WHERE status = 'pending' AND created_at > NOW() - interval '7 days') AS pending,
+            `SELECT (SELECT count(*)::int FROM payment_orders AS o WHERE ${REPORTED}) AS reported,
+                    (SELECT count(*)::int FROM payment_orders AS o WHERE ${REVIEW}) AS review,
+                    (SELECT count(*)::int FROM payment_orders AS o WHERE ${PENDING}) AS pending,
                     (SELECT count(*)::int FROM payment_transactions
                      WHERE outcome IN ('unmatched', 'already_paid') AND received_at > NOW() - interval '30 days') AS unmatched`,
         ),
@@ -72,7 +83,7 @@ export async function listPayments(app: FastifyInstance, query: { tab: PaymentTa
     ]);
     return {
         mode: env.PAYMENT_MODE,
-        counts: summary.rows[0] as { review: number; pending: number; unmatched: number },
+        counts: summary.rows[0] as { reported: number; review: number; pending: number; unmatched: number },
         sepay: { used: sepay, limit: env.SEPAY_MONTHLY_LIMIT },
         tab: query.tab,
         items: query.tab === 'unmatched'
@@ -129,8 +140,9 @@ export async function confirmPayment(
     return { outcome: result.outcome, order: result.order };
 }
 
+/** [reason] is also what the customer reads (staff_note). */
 export async function cancelPayment(app: FastifyInstance, code: string, reason: string, actor: AdminActor) {
-    const order = await cancelOrderByStaff(deps(app), code, auditOrder(actor, 'payment.cancelled', reason));
+    const order = await cancelOrderByStaff(deps(app), code, reason, auditOrder(actor, 'payment.cancelled', reason));
     await forgetOverview(app);
     return { order };
 }
