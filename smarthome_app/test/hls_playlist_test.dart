@@ -71,12 +71,19 @@ b.m4s
     expect(positionForWallTime(live, _utc(8, 0, 0)), isNull);
   });
 
-  test('a localhost media address is reached through the API host', () {
-    // flutter_test runs as Android, so the API is the emulator's 10.0.2.2.
-    expect(AppConfig.baseUrl, 'http://10.0.2.2:3000');
+  test('without a define a phone goes through the tunnel; localhost media is reachable', () {
+    // flutter_test runs as Android with no --dart-define: the tunnel's addresses.
+    expect(AppConfig.baseUrl, AppConfig.tunnelApiUrl);
+    expect(AppConfig.wsUrl, AppConfig.tunnelWsUrl);
+    // Camera video takes the tunnel's private route (Cloudflare WARP).
+    expect(
+      AppConfig.mediaUrl('http://localhost:8090/v1/hls/s1/token/index.m3u8'),
+      'http://10.250.0.2:8090/v1/hls/s1/token/index.m3u8',
+    );
+    // A service published as localhost is on the API's computer.
     expect(
       AppConfig.reachableUrl('http://localhost:8090/v1/hls/s1/token/index.m3u8'),
-      'http://10.0.2.2:8090/v1/hls/s1/token/index.m3u8',
+      'http://api-datn.lamnguyenxuan.id.vn:8090/v1/hls/s1/token/index.m3u8',
     );
     expect(
       AppConfig.reachableUrl('https://media.example.com/v1/hls/x/index.m3u8'),

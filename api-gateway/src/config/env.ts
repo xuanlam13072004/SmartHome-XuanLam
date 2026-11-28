@@ -32,7 +32,9 @@ const envSchema = z.object({
     VOICE_SERVICE_TOKEN: z.string().default(''),
     // Assistant (docs/architecture/assistant.md). Without a key the assistant answers 503.
     GEMINI_API_KEY: z.string().default(''),
-    GEMINI_MODEL: z.string().regex(/^[a-z0-9.-]+$/).default('gemini-3.8-flash'),
+    // A Lite model answers the assistant's request in about a second, and stays
+    // available when the Flash models are "in high demand" (measured 2026-11-28).
+    GEMINI_MODEL: z.string().regex(/^[a-z0-9.-]+$/).default('gemini-3.5-flash-lite'),
     // Asked when GEMINI_MODEL is busy at Google (503, 500) or its quota is used up (429); empty = none.
     GEMINI_FALLBACK_MODEL: z.string().regex(/^([a-z0-9.-]+)?$/).default('gemini-3.6-flash'),
     GEMINI_API_URL: z.string().url().default('https://generativelanguage.googleapis.com/v1beta'),

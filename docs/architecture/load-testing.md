@@ -34,37 +34,47 @@ the database).
 
 ## One computer or two
 
-| | One computer | Two computers |
-|---|---|---|
-| Computer A | everything | the system (`docker-compose.yml`) and the Admin Console (`docker-compose.admin-console.yml`) |
-| Computer B | — | the Simulator and its MongoDB (`docker-compose.simulator.yml`) |
-| Simulator reaches the system | `host-gateway` (this computer) | A's IP: `SMARTHOME_SYSTEM_HOST` in B's root `.env` |
-| Console reaches the Simulator | `http://host.docker.internal:4001` (default) | `SIMULATOR_URL=http://<B's IP>:4001` in A's root `.env` |
+Two Docker groups: the system (`docker-compose.yml`) and the company's tools,
+the Admin Console with the Simulator inside it (`docker-compose.admin-console.yml`).
+The tools group reaches the system only through its public ports (3000, 1883,
+8090), so it runs the same way next to the system or on another computer.
 
-On two computers the numbers of the system are no longer disturbed by the
+| | One computer (work, quick tests) | Two computers (load tests) |
+|---|---|---|
+| Computer A | the system and the Admin Console + Simulator | the Admin Console + Simulator |
+| Computer B | — | the system |
+| Console and Simulator reach the system | `host-gateway` (this computer; `SMARTHOME_SYSTEM_HOST` empty) | `SMARTHOME_SYSTEM_HOST=<B's IP>` in A's root `.env` |
+
+On two computers the system's numbers are no longer disturbed by the
 Simulator's own work (30 000 devices are about 30 000 MQTT sockets and the
 work of making their packets), which is the point of the split.
 
 Two-computer checklist:
 
-1. Wired LAN; a fixed IP for A (router reservation or static address).
-2. On A, root `.env`: `PUBLISH_HOST=0.0.0.0` (API 3000 and media 8090 on the
-   LAN; MQTT 1883 is on the LAN by default), `SIMULATOR_URL=http://<B>:4001`.
-   Windows firewall on A: allow inbound TCP 3000, 1883 and 8090 from B's IP
-   only. Then `docker compose up -d` and
-   `docker compose -f docker-compose.admin-console.yml up -d`.
-3. On B: Docker Desktop (disk image on its own fast drive), a checkout of the
-   repository, `device-simulator/.env.docker` from `docker.env.example` with
-   the same `ADMIN_TOKEN` (= A's `SIMULATOR_ADMIN_TOKEN`) and `FACTORY_API_KEY`
-   (= A's), and a root `.env` with `SMARTHOME_SYSTEM_HOST=<A's IP>` and
-   `SIMULATOR_PUBLISH_HOST=0.0.0.0`. Firewall on B: allow inbound TCP 4001
-   from A's IP only. Then
-   `docker compose -f docker-compose.simulator.yml up -d --build`.
+1. Wired LAN; a fixed IP for B, the system's computer (router reservation or
+   static address).
+2. On B (the system): the root `.env` as usual, plus `PUBLISH_HOST=0.0.0.0`
+   (API 3000, realtime 3001 and media 8090 on the LAN; MQTT 1883 is on the LAN
+   by default). Windows firewall on B: allow inbound TCP 3000, 1883 and 8090
+   from A's IP only (phones keep using the tunnel). Then `docker compose up -d`
+   and, once, `docker compose exec api-gateway node dist/tools/staff.js create-root …`.
+3. On A (the tools): Docker Desktop, a checkout of the repository, and
+   - a root `.env` with `ADMIN_API_KEY` (= B's), `SIMULATOR_ADMIN_TOKEN`
+     (= `ADMIN_TOKEN` below) and `SMARTHOME_SYSTEM_HOST=<B's IP>`;
+   - `device-simulator/.env.docker` from `docker.env.example`, with
+     `FACTORY_API_KEY` (= B's) and its own `CREDENTIAL_ENCRYPTION_KEY`.
+
+   Then `docker compose -f docker-compose.admin-console.yml up -d --build` and
+   open http://localhost:4000 on A.
 4. Both clocks synchronized (Windows: Settings → Time → "Sync now", same time
-   server). Ingest latency and command latency compare a device's clock (B)
-   with the backend's (A); a clock off by 2 s adds 2 s to every number.
+   server). Ingest latency and command latency compare a device's clock (A)
+   with the backend's (B); a clock off by 2 s adds 2 s to every number.
 5. Console → Simulator → Hệ thống: every check green (API Gateway, factory
    API key, MongoDB, MQTT port, catalog).
+
+Between A and B the Console's admin key, staff sessions and the devices' MQTT
+passwords travel over the LAN without encryption (plain HTTP and MQTT): use a
+lab LAN you trust and keep the firewall rule to A's address.
 
 ## Running a test
 
@@ -81,7 +91,7 @@ Two-computer checklist:
      `GATEWAY_LOGIN_PER_MINUTE=1200`, and `MAX_DEVICES_PER_RUN`,
      `MAX_ACTIVE_DEVICES` (40 000) and `MAX_TELEMETRY_MESSAGES_PER_SECOND` (2 000)
      covering the run's worst case (users × the most devices per user), then
-     `docker compose -f docker-compose.simulator.yml up -d --force-recreate simulator-backend`.
+     `docker compose -f docker-compose.admin-console.yml up -d --force-recreate simulator-backend`.
 
    Then create the users and devices (preset 2 500 users × 3–5 devices ≈ 10 000,
    at most 12 500; 7 500 × 3–5 ≈ 30 000) and wait until the live board shows the
@@ -166,8 +176,8 @@ that image on drive E: once: Docker Desktop → Settings → Resources → Advan
 | `emqx_data` | retained messages, broker state |
 | `voice_data` | voice verification cohort |
 | `prometheus_data` | 7 days of metrics |
-| `simulator_mongodb_data`, `simulator_mongodb_config` | the Simulator's registry (its project) |
-| `simulator_media` | virtual cameras' recordings (its project) |
+| `simulator_mongodb_data`, `simulator_mongodb_config` | the Simulator's registry (project `admin-console`) |
+| `simulator_media` | virtual cameras' recordings (project `admin-console`) |
 
 `docker compose down` keeps the volumes; `docker compose down -v` deletes them.
 

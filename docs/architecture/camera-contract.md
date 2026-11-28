@@ -490,7 +490,7 @@ Cách triển khai mục 9, kèm các chi tiết đã chốt khi làm:
 - **Live và xem lại:** khi có nguồn hình, `create_stream_session` trả
   `MEDIA_INGEST_UNAVAILABLE`. Khi có bản ghi trong khoảng, `create_playback_session`
   cũng trả `MEDIA_INGEST_UNAVAILABLE`. Hai lệnh này chạy được ở bước 3.
-- **Docker:** volume `simulator_media` (`docker-compose.simulator.yml`) mount vào
+- **Docker:** volume `simulator_media` (`docker-compose.admin-console.yml`) mount vào
   `/var/lib/simulator-media`.
 - **Kiểm thử:** file ghi từ H.264 + AAC thật (ffmpeg) giải mã sạch. Pipeline trình
   duyệt đã chạy với camera giả của Chromium: 1080p H.264, file giải mã đúng.

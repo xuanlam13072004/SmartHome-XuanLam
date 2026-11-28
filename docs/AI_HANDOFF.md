@@ -48,11 +48,12 @@ timeout: Mosquitto Dynamic Security ghi lại cả file JSON mỗi lần thêm t
   (> 200 ms); ô "Đang mở kết nối"; tiến độ và danh sách user chưa dọn được; trang
   thiết bị đọc shadow/sự kiện qua API với tư cách user, lệnh từ nhật ký Simulator.
   Xưởng không còn hiện email người mua (nhà máy không biết người mua).
-- **Docker: ba nhóm** — `docker-compose.yml` (hệ thống), `docker-compose.admin-console.yml`
-  (Console, `SIMULATOR_URL`), `docker-compose.simulator.yml` (Simulator + MongoDB riêng,
-  cùng máy qua `host-gateway` hoặc máy thứ hai qua `SMARTHOME_SYSTEM_HOST`). Dữ liệu
-  trong **named volume** (ổ đĩa ảo Docker Desktop đặt trên E:), không còn bind mount
-  `E:\smarthome_data\…`; sao lưu `scripts/backup.ps1` → `E:\smarthome_data\backups`.
+- **Docker: hai nhóm** — `docker-compose.yml` (hệ thống) và `docker-compose.admin-console.yml`
+  (Admin Console + Simulator + MongoDB riêng của Simulator, như trước). Nhóm công cụ chỉ đi qua
+  cổng công khai 3000/1883/8090 của hệ thống nên chạy cùng máy (`host-gateway`) hoặc máy khác
+  (`SMARTHOME_SYSTEM_HOST` = IP máy hệ thống; người dùng định: máy A chạy Console, máy B chạy hệ
+  thống). Dữ liệu trong **named volume** (ổ đĩa ảo Docker Desktop đặt trên E:), không còn bind
+  mount `E:\smarthome_data\…`; sao lưu `scripts/backup.ps1` → `E:\smarthome_data\backups`.
   Hướng dẫn hai máy: `docs/architecture/load-testing.md`.
 
 ## Nguyên tắc cốt lõi và mục tiêu quy mô (người dùng xác nhận 2026-11-03)
@@ -131,8 +132,7 @@ MongoDB riêng `DeviceSimulatorDB`, kết nối API Gateway/MQTT và điều khi
 | `firmware/hazard-controller/` | Firmware tham chiếu ESP32 cho báo cháy/khí gas: MQ2, lửa, DHT11, còi, nút tắt âm | `README.md`, `src/`, `include/`, `test/` |
 | `emqx/` | Cấu hình broker EMQX (đăng nhập từ `mqtt_accounts`, ACL) | `emqx.conf`, `acl.conf`, `docs/architecture/mqtt-security.md` |
 | `docker-compose.yml` | Hệ thống chính: PostgreSQL, MongoDB, Redis, EMQX, initializer DB và services; dữ liệu trong named volume | Compose root |
-| `docker-compose.admin-console.yml` | Nhóm Docker riêng `admin-console`: Admin Console, nối vào Docker network của hệ thống chính, gọi Simulator ở `SIMULATOR_URL` | `docker compose -f docker-compose.admin-console.yml up -d --build` |
-| `docker-compose.simulator.yml` | Nhóm Docker riêng `simulator`: Simulator backend + MongoDB riêng, cùng máy hoặc máy thứ hai | `docker compose -f docker-compose.simulator.yml up -d --build` |
+| `docker-compose.admin-console.yml` | Nhóm Docker riêng `admin-console`: Admin Console + Simulator backend + MongoDB của Simulator; gọi hệ thống qua cổng công khai, cùng máy hoặc máy khác (`SMARTHOME_SYSTEM_HOST`) | `docker compose -f docker-compose.admin-console.yml up -d --build` |
 
 ## Ranh giới sở hữu dữ liệu
 
@@ -373,7 +373,7 @@ backend), gọn còn ít trang. Đã làm:
   Đã chốt: bước "được bảo vệ" (catalog `confirmation` khác `none`, vd mở khóa cửa) chỉ cho chạy tay và phải nhập mật khẩu mỗi lần; không cho trong hẹn giờ/tự động hóa.
   Người được chia sẻ tạo kịch bản riêng với thao tác họ có quyền.
 - Cloudflare Tunnel (2026-11-20, hướng dẫn `docs/cloudflare-tunnel.md`): dịch vụ `cloudflared` trong docker-compose, cấu hình `cloudflared/config.yml` (`api-datn` → `api-gateway:3000`, `ws-datn` → `real-time-service:3001`), file bí mật mount từ `CLOUDFLARED_CREDENTIALS_FILE` (`.env` gốc). Video theo phương án B: không có tên miền công khai, đi private route `10.250.0.2/32` (mạng Docker `media_net`) cho điện thoại có Cloudflare One Agent (WARP); app dùng `MEDIA_BASE_URL` (`AppConfig.mediaUrl`). Tên miền chỉ một cấp con vì chứng chỉ miễn phí của Cloudflare không phủ `a.b.<tên-miền>`.
-  docker-compose công bố 3000/3001/8090 trên `PUBLISH_HOST` (mặc định 127.0.0.1), Postgres/Mongo chỉ 127.0.0.1, MQTT 1883 vẫn mở cho thiết bị. Gateway lấy IP thật từ X-Forwarded-For qua `TRUST_PROXY` (mặc định `loopback,linklocal,uniquelocal`, `src/config/trustProxy.ts`, `test/trust-proxy.test.ts`); mở LAN (`PUBLISH_HOST=0.0.0.0`) thì phải đặt `TRUST_PROXY=` rỗng. App: `flutter run --dart-define-from-file=config/cloudflare.json`.
+  docker-compose công bố 3000/3001/8090 trên `PUBLISH_HOST` (mặc định 127.0.0.1), Postgres/Mongo chỉ 127.0.0.1, MQTT 1883 vẫn mở cho thiết bị. Gateway lấy IP thật từ X-Forwarded-For qua `TRUST_PROXY` (mặc định `loopback,linklocal,uniquelocal`, `src/config/trustProxy.ts`, `test/trust-proxy.test.ts`); mở LAN (`PUBLISH_HOST=0.0.0.0`) thì phải đặt `TRUST_PROXY=` rỗng. App: `flutter run` (từ 2026-11-28 Android/iOS mặc định đi qua tunnel; máy ảo trỏ thẳng máy tính: `--dart-define=API_BASE_URL=http://10.0.2.2:3000`).
 
 - Giọng nói — đợt A (2026-11-21, `docs/architecture/voice.md`): xác minh 1:1 "đúng giọng chủ tài khoản, giọng thật" cho trợ lý giọng nói sau này. Dịch vụ mới `voice-service/` (Python 3.12, FastAPI, ECAPA-TDNN + RawNet2 chống giả mạo theo từng người, AS-norm khi có cohort), chỉ Gateway gọi qua token `VOICE_SERVICE_TOKEN` (`.env` gốc, bắt buộc). Bảng 208: `voice_profiles/templates/clips/antispoof_models/attempts` + `account_notifications.kind`. Gateway `modules/voice` (multipart, rate limit, khóa tạm 15 phút sau 5 lần không khớp + thông báo `security`, xóa hồ sơ phải nhập mật khẩu). App: Cá nhân → Giọng nói (gói `record`, ghi 16 kHz mono, tắt AGC/khử ồn, kiểm tra chất lượng ngay trên máy giống hệt server). Công cụ: `tools/build_cohort.py`, `tools/evaluate.py` (EER/FAR/FRR cho báo cáo).
 - Trợ lý — đợt B (2026-11-21, `docs/architecture/assistant.md`): chatbot hỏi đáp chung + điều khiển nhà. Gemini REST (`GEMINI_API_KEY` ở `.env` gốc, mặc định `gemini-3.8-flash`) chỉ *đề xuất* qua hàm `control_device`/`run_scene`/`ask_clarification` với id ngắn trong ngữ cảnh nhà; máy chủ kiểm id, cụm trích nguyên văn (bỏ dấu, chặn phủ định), giá trị theo schema; thao tác cần xác nhận/mật khẩu chờ `POST /assistant/confirm`; lệnh bằng giọng phải đúng giọng chủ (voice-service `/v1/listen`: PhoWhisper-small bản gốc + xác minh). Bảng 209: `assistant_plans` (3 gói), `account_plans`, `assistant_usage`, `assistant_turns`, `voice_attempts.for_command`. Bộ 103 câu `api-gateway/test/assistant/cases.json` + `npm run assistant:eval` (Gemini thật, `wrong_command` phải = 0). App: màn Trợ lý (chat, mic, đọc to `flutter_tts`), Cá nhân → Gói dịch vụ.

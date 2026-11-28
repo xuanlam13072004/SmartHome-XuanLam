@@ -17,7 +17,8 @@ docs/architecture/payments.md), which write `account_plans`.
 - **Voice verification only for commands** that change something; questions
   and chat are answered for anyone speaking.
 - **PhoWhisper-small, original form** (transformers + PyTorch in voice-service).
-- **Gemini** (REST `generateContent`, default `gemini-3.8-flash`, thinking `low`)
+- **Gemini** (REST `generateContent`, default `gemini-3.5-flash-lite` with
+  `gemini-3.6-flash` as fallback, thinking `low`)
   understands; it can only *propose* commands through functions.
 - **Creates scenes and automations from what the user says** ("mỗi tối 10 giờ
   khóa cửa", "khi trời mưa thì đóng mái"): a preview card in the chat, nothing
@@ -258,9 +259,12 @@ Config (root `.env`): `GEMINI_API_KEY` (empty = assistant off, 503),
 `low` is the fastest it allows),
 `GEMINI_TIMEOUT_MS` (one call, default and at most 40 000: a turn makes at
 most two calls and the app waits 90 s), `GEMINI_FALLBACK_MODEL` (default
-`gemini-3.6-flash`, empty = none): asked with the same request when the first
-model answers 503 "high demand", 500 or 429; a timeout or any other refusal
-does not fall back. A Gemini call that fails answers 503
+`gemini-3.6-flash`, empty = none): asked with the same request when the
+first model answers 503 "high demand", 500 or 429; a timeout or any other
+refusal does not fall back. Measured 2026-11-28 23:50 with
+`scripts/gemini-latency.js`: gemini-3.8-flash, 3.6-flash and 3.5-flash all
+answered 503 "high demand", gemini-3.5-flash-lite answered the full assistant
+request (4 828 input tokens) in 1.0 s; it became the default model. A Gemini call that fails answers 503
 `ASSISTANT_UNAVAILABLE` ("Trợ lý đang tạm dừng…") and logs why: `Gemini
 unreachable` with `reason` (`timeout_40s`, `ECONNRESET`…) or `Gemini request
 failed` with Google's `status`. Free-tier keys: Google may use prompts to

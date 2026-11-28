@@ -18,7 +18,7 @@ App và backend không phân biệt thiết bị thật hay ảo.
 | `admin-console/` | Admin Console: trang web nội bộ của công ty (quản trị, nhân viên và phân quyền, phần Simulator) |
 | `device-simulator/` | Simulator: tạo người dùng và thiết bị ảo chỉ qua API công khai, API xưởng và MQTT (giao diện nằm trong Admin Console) |
 | `emqx/` | Cấu hình broker MQTT EMQX (đăng nhập lấy từ bảng `mqtt_accounts`, ACL theo MAC) |
-| `docker-compose.yml` / `docker-compose.admin-console.yml` / `docker-compose.simulator.yml` | Hệ thống nhà thông minh / Admin Console / Simulator (cùng máy hoặc máy thứ hai) |
+| `docker-compose.yml` / `docker-compose.admin-console.yml` | Hệ thống nhà thông minh / nhóm công cụ của công ty (Admin Console + Simulator), chạy cùng máy hoặc máy khác với hệ thống |
 | `smarthome_app/` | Ứng dụng Flutter |
 | `firmware/` | Firmware ESP32 |
 | `docs/` | Kiến trúc (`docs/architecture/`), Cloudflare Tunnel, bàn giao (`AI_HANDOFF.md`) |
@@ -51,21 +51,21 @@ App và backend không phân biệt thiết bị thật hay ảo.
      `mqtt-worker-service/.env.docker` tạo từ các file `.env.docker.example`.
 3. `docker compose up -d --build` (lần đầu lâu: voice-service tải PyTorch, ECAPA,
    PhoWhisper ~1,5 GB; cần khoảng 1,5 GB RAM cho riêng dịch vụ này).
-4. Admin Console (nhóm riêng `admin-console` trong Docker), chạy sau hệ thống:
-   `docker compose -f docker-compose.admin-console.yml up -d --build`.
+4. Admin Console + Simulator (nhóm riêng `admin-console` trong Docker), chạy sau hệ thống:
+   `docker compose -f docker-compose.admin-console.yml up -d --build`. Nhóm này chỉ nói
+   chuyện với hệ thống qua cổng 3000/1883/8090, nên chạy được cùng máy hoặc máy khác
+   (`SMARTHOME_SYSTEM_HOST`, `docs/architecture/load-testing.md`, mục "One computer or two").
    Tạo admin gốc một lần
    `docker compose exec api-gateway node dist/tools/staff.js create-root <email> "<Họ tên>"`
    (in ra mật khẩu tạm), mở http://localhost:4000, đăng nhập rồi đặt mật khẩu mới. Nhân viên khác do
    admin gốc tạo ở trang Nhân viên; quên mật khẩu admin gốc: `staff.js reset-root`.
-5. Simulator (nhóm riêng `simulator`, máy này hoặc máy thứ hai):
-   `docker compose -f docker-compose.simulator.yml up -d --build`; giao diện nằm trong
-   Admin Console (nhóm menu SIMULATOR). Chi tiết `device-simulator/README.md`; chạy trên hai
-   máy: `docs/architecture/load-testing.md`, mục "One computer or two".
+5. Simulator: nằm trong Admin Console (nhóm menu SIMULATOR), cần `device-simulator/.env.docker`;
+   chi tiết `device-simulator/README.md`.
 6. Kiểm thử tải (không bắt buộc): `docker compose --profile monitoring up -d` thêm
    Prometheus + Grafana (http://localhost:3005); cách đo và số liệu cho báo cáo:
    `docs/architecture/load-testing.md`.
-7. App: xem `smarthome_app/README.md`
-   (`flutter run --dart-define-from-file=config/cloudflare.json` khi dùng tunnel).
+7. App: xem `smarthome_app/README.md` (`flutter run`: Android/iOS mặc định đi qua tunnel;
+   `--dart-define=API_BASE_URL=…` để trỏ tới máy chủ khác).
 
 ## Kiểm thử
 

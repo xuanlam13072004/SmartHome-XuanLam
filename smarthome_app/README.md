@@ -11,17 +11,18 @@ when the server publishes it as `localhost`, the app uses the API host instead
 
 | Where the app runs | Command |
 |---|---|
-| Phone, anywhere (Cloudflare Tunnel) | `flutter run --dart-define-from-file=config/cloudflare.json` |
-| Android emulator | `flutter run` (uses `10.0.2.2`, the emulator's name for the computer) |
+| Phone or Android emulator, through Cloudflare Tunnel (default) | `flutter run` |
+| Android emulator, straight to this computer | `flutter run --dart-define=API_BASE_URL=http://10.0.2.2:3000` (`10.0.2.2` is the emulator's name for the computer) |
 | Chrome | `flutter run -d chrome` (uses `localhost`) |
 | Phone on the same Wi-Fi, by IP | `flutter run --dart-define=API_BASE_URL=http://<IP máy tính>:3000` (see below) |
 
-`config/cloudflare.json` holds the tunnel hostnames (`API_BASE_URL`, `WS_URL`)
-and `MEDIA_BASE_URL`, the private address of camera video
-(`http://10.250.0.2:8090`). That address works only while the phone runs the
-Cloudflare One Agent (WARP) enrolled in the project's Zero Trust organization;
-without it everything but camera video still works. Setup:
-`docs/cloudflare-tunnel.md`.
+Without `API_BASE_URL`, Android and iOS use the project's tunnel: the API and
+realtime hostnames and `http://10.250.0.2:8090`, the private address of camera
+video (`AppConfig` in `lib/core/config/app_config.dart`; the same values are in
+`config/cloudflare.json`, which still works with `--dart-define-from-file`).
+The video address works only while the phone runs the Cloudflare One Agent
+(WARP) enrolled in the project's Zero Trust organization; without it
+everything but camera video still works. Setup: `docs/cloudflare-tunnel.md`.
 
 By IP on the LAN instead: set `PUBLISH_HOST=0.0.0.0` and `TRUST_PROXY=` in the
 root `.env` (see `.env.example`), find the computer's IPv4 with `ipconfig` and
@@ -36,7 +37,7 @@ The Wi-Fi network must be set to Private in Windows.
 ## Release APK
 
 ```
-flutter build apk --release --dart-define-from-file=config/cloudflare.json
+flutter build apk --release
 ```
 
 The APK is in `build/app/outputs/flutter-apk/app-release.apk` (signed with the

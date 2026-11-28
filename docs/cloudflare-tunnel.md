@@ -60,7 +60,7 @@ Chi tiết thiết kế: `docs/architecture/camera-contract.md` mục 11.1.
 1. Cài **Cloudflare One Agent** (Google Play), nhập *team name*, đăng nhập bằng
    email (mã gửi về mail), chọn *Install VPN Profile*, bật kết nối.
 2. Thử: bật agent, mở trình duyệt vào `http://10.250.0.2:8090/health`.
-3. Chạy app: `flutter run --dart-define-from-file=config/cloudflare.json`.
+3. Chạy app: `flutter run` (Android/iOS mặc định dùng địa chỉ tunnel trong `lib/core/config/app_config.dart`, giống `config/cloudflare.json`).
    Tắt agent thì mọi thứ vẫn chạy trừ video camera.
 
 ## Kiểm tra nhanh khi có lỗi

@@ -31,21 +31,22 @@ digest, never plaintext PIN material.
 
 ## Starting it
 
-From the repository root, after the system (`docker compose up -d`) and the
-Admin Console (`docker compose -f docker-compose.admin-console.yml up -d --build`):
+The Simulator is part of the company's tools group, next to the Admin Console
+(`docker-compose.admin-console.yml`, with the Simulator's own MongoDB). From
+the repository root, after the system (`docker compose up -d`):
 
 ```powershell
 Copy-Item device-simulator\docker.env.example device-simulator\.env.docker   # once, then fill it in
-docker compose -f docker-compose.simulator.yml up -d --build
+docker compose -f docker-compose.admin-console.yml up -d --build
 ```
 
 `device-simulator/.env.docker` needs `ADMIN_TOKEN` (= `SIMULATOR_ADMIN_TOKEN`
-of the root `.env`), `FACTORY_API_KEY` (= `FACTORY_API_KEY` of the root `.env`)
-and a private `CREDENTIAL_ENCRYPTION_KEY` (keep it: the registry's secrets are
-encrypted with it). On a second computer, add a root `.env` there with
-`SMARTHOME_SYSTEM_HOST=<IP of the system's computer>` and
-`SIMULATOR_PUBLISH_HOST=0.0.0.0`; the full checklist (ports, firewall, clocks)
-is in docs/architecture/load-testing.md, "One computer or two".
+of the root `.env`), `FACTORY_API_KEY` (= `FACTORY_API_KEY` of the system's
+root `.env`) and a private `CREDENTIAL_ENCRYPTION_KEY` (keep it: the
+registry's secrets are encrypted with it). When the system runs on another
+computer, set `SMARTHOME_SYSTEM_HOST=<its IP address>` in this computer's root
+`.env`; the full checklist (ports, firewall, clocks) is in
+docs/architecture/load-testing.md, "One computer or two".
 
 The Simulator has no web page of its own: it is the **Simulator** section of
 the Admin Console (`http://localhost:4000`, docs/architecture/admin.md), shown
@@ -172,9 +173,10 @@ unpaired devices are not reclaimed. Once generation finishes successfully, the
 run becomes `completed` even if its historical error counter is nonzero.
 Runs already cleaned cannot be recovered by this action.
 
-The Admin Console reaches the Simulator backend at `SIMULATOR_URL` (default
-`http://host.docker.internal:4001`). HTTP 502/504 means it got no answer
-(Simulator backend not running, or the address/firewall is wrong); 503
+The Admin Console reaches the Simulator backend inside their Docker group
+(`simulator-backend:4001`). HTTP 502/504 means it got no answer (Simulator
+backend not running, often because `device-simulator/.env.docker` is missing
+or incomplete: `docker logs simulator-backend`); 503
 `SIMULATOR_NOT_CONFIGURED` means `SIMULATOR_ADMIN_TOKEN` is empty; 401 from the
 Simulator means the two tokens differ.
 
