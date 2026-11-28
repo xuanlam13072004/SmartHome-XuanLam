@@ -16,7 +16,7 @@ class PaymentsApi {
     return PaymentOptions.fromJson(response.data!);
   }
 
-  /// The server sets the price; a new order replaces an unpaid one.
+  /// The server sets the price; a new order replaces an unpaid one (not one reported as paid).
   Future<PaymentOrder> createOrder({required String planCode, required int months}) async {
     return _order(await _dio.post<Map<String, dynamic>>(
       '/payments/orders',
@@ -39,7 +39,8 @@ class PaymentsApi {
     await _dio.post<void>('/payments/orders/${Uri.encodeComponent(code)}/cancel');
   }
 
-  /// Test mode only (PAYMENT_MODE=mock): pays without money.
-  Future<PaymentOrder> simulate(String code) async =>
-      _order(await _dio.post<Map<String, dynamic>>('/payments/orders/${Uri.encodeComponent(code)}/simulate'));
+  /// "Tôi đã chuyển khoản": staff look for the order code among the bank's
+  /// incoming transfers and confirm; saying it twice changes nothing.
+  Future<PaymentOrder> report(String code) async =>
+      _order(await _dio.post<Map<String, dynamic>>('/payments/orders/${Uri.encodeComponent(code)}/report'));
 }

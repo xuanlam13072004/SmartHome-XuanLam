@@ -48,13 +48,13 @@ class PaymentPlan {
 class PaymentOptions {
   const PaymentOptions({required this.mode, required this.available, required this.plans, this.bankName});
 
-  /// off · mock (no real money) · bank (VietQR)
+  /// off · bank (VietQR)
   final String mode;
   final bool available;
   final String? bankName;
-  final List<PaymentPlan> plans;
 
-  bool get mock => mode == 'mock';
+  /// What the account can buy now: plans below the paid one it has are left out.
+  final List<PaymentPlan> plans;
 
   factory PaymentOptions.fromJson(Map<String, dynamic> json) => PaymentOptions(
         mode: json['mode']?.toString() ?? 'off',
@@ -106,11 +106,13 @@ class PaymentOrder {
     required this.amount,
     required this.received,
     required this.status,
-    required this.mock,
     this.expiresAt,
     this.createdAt,
+    this.reportedAt,
     this.paidAt,
+    this.appliedPlanName,
     this.planExpiresAt,
+    this.staffNote,
     this.transfer,
   });
 
@@ -121,17 +123,33 @@ class PaymentOrder {
   final int amount;
   final int received;
 
-  /// pending · expired · review (part paid) · paid · cancelled
+  /// pending · reported (the customer said it is paid; staff check the bank) ·
+  /// expired · review (part paid) · paid · cancelled
   final String status;
-  final bool mock;
   final DateTime? expiresAt;
   final DateTime? createdAt;
+
+  /// "Tôi đã chuyển khoản" was tapped (also for the rest of a part-paid order).
+  final DateTime? reportedAt;
   final DateTime? paidAt;
+
+  /// The plan the payment went to; differs from [planName] when a higher plan
+  /// the account had kept going (the money lengthened it).
+  final String? appliedPlanName;
   final DateTime? planExpiresAt;
+
+  /// Why staff cancelled the order.
+  final String? staffNote;
   final PaymentTransfer? transfer;
 
-  bool get open => status == 'pending' || status == 'review';
+  bool get open => status == 'pending' || status == 'reported' || status == 'review';
   bool get paid => status == 'paid';
+
+  /// Waiting for staff after "Tôi đã chuyển khoản".
+  bool get reported => reportedAt != null && open;
+
+  /// The customer may still say the money is sent.
+  bool get canReport => !reported && (status == 'pending' || status == 'expired' || status == 'review');
 
   factory PaymentOrder.fromJson(Map<String, dynamic> json) {
     final plan = _map(json['plan']);
@@ -143,11 +161,13 @@ class PaymentOrder {
       amount: _int(json['amount_vnd']),
       received: _int(json['received_vnd']),
       status: json['status']?.toString() ?? 'pending',
-      mock: json['mock'] == true,
       expiresAt: _time(json['expires_at']),
       createdAt: _time(json['created_at']),
+      reportedAt: _time(json['reported_at']),
       paidAt: _time(json['paid_at']),
+      appliedPlanName: json['applied_plan'] is Map ? _map(json['applied_plan'])['name']?.toString() : null,
       planExpiresAt: _time(json['plan_expires_at']),
+      staffNote: json['staff_note']?.toString(),
       transfer: json['transfer'] is Map ? PaymentTransfer.fromJson(_map(json['transfer'])) : null,
     );
   }

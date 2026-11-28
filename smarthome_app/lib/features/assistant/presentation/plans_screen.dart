@@ -66,18 +66,12 @@ class PlansScreen extends ConsumerWidget {
             data: (data) => [
               _UsageCard(usage: data),
               const SizedBox(height: AppSpacing.lg),
-              if (options?.mock ?? false)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                  child: Text(
-                    'Thanh toán đang ở chế độ thử nghiệm: không chuyển tiền thật.',
-                    style: context.textTheme.bodySmall?.copyWith(color: context.neu.warningColor),
-                  ),
-                ),
               for (final plan in data.plans)
                 _PlanCard(
                   plan: plan,
                   current: plan.code == data.plan.code,
+                  // The server sells only the same plan or a higher one while a paid plan runs.
+                  note: _soldLater(options, data, plan),
                   onBuy: _purchasable(options, plan.code) == null
                       ? null
                       : () => showBuyPlanSheet(context, _purchasable(options, plan.code)!, currentPlan: data.plan.code),
@@ -101,6 +95,14 @@ class PlansScreen extends ConsumerWidget {
   }
 }
 
+/// A paid plan below the one in use: sold again once that one ends.
+String? _soldLater(PaymentOptions? options, AssistantUsage usage, AssistantPlan plan) {
+  final until = usage.expiresAt;
+  if (options == null || !options.available || until == null) return null;
+  if (plan.priceVnd == 0 || plan.code == usage.plan.code || _purchasable(options, plan.code) != null) return null;
+  return 'Mua được sau ${TimeFormat.date(until)}';
+}
+
 PaymentPlan? _purchasable(PaymentOptions? options, String code) {
   if (options == null || !options.available) return null;
   for (final plan in options.plans) {
@@ -116,6 +118,7 @@ class _OrderTile extends StatelessWidget {
 
   static const _labels = {
     'pending': 'Chờ thanh toán',
+    'reported': 'Chờ kế toán xác nhận',
     'review': 'Thiếu tiền',
     'expired': 'Hết hạn',
     'paid': 'Đã thanh toán',
@@ -139,6 +142,7 @@ class _OrderTile extends StatelessWidget {
           subtitle: Text([
             _labels[order.status] ?? order.status,
             if (order.createdAt != null) TimeFormat.dateTime(order.createdAt!),
+            if (order.staffNote != null) 'Lý do: ${order.staffNote}',
           ].join(' · ')),
           trailing: order.open || order.status == 'expired' ? const Icon(LucideIcons.chevronRight) : null,
           onTap: order.open || order.status == 'expired' ? () => context.push(AppRoutes.paymentCheckoutOf(order.code)) : null,
@@ -190,10 +194,13 @@ class _UsageCard extends StatelessWidget {
 }
 
 class _PlanCard extends StatelessWidget {
-  const _PlanCard({required this.plan, required this.current, this.onBuy});
+  const _PlanCard({required this.plan, required this.current, this.note, this.onBuy});
 
   final AssistantPlan plan;
   final bool current;
+
+  /// Why it cannot be bought now.
+  final String? note;
 
   /// Buy (or renew) this plan; null when it cannot be bought here.
   final VoidCallback? onBuy;
@@ -231,7 +238,9 @@ class _PlanCard extends StatelessWidget {
                     style: context.textTheme.labelLarge,
                   ),
                 if (onBuy != null)
-                  TextButton(onPressed: onBuy, child: Text(current ? 'Gia hạn' : 'Mua')),
+                  TextButton(onPressed: onBuy, child: Text(current ? 'Gia hạn' : 'Mua'))
+                else if (note != null)
+                  Text(note!, style: context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant)),
               ],
             ),
           ],

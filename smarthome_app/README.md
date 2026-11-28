@@ -52,7 +52,7 @@ debug key; fine for testing, not for a store).
   plain HTTP. Remove it when the server is served over HTTPS.
 - Voice and assistant: `record` (16 kHz mono PCM, Android `voiceRecognition`
   source, `RECORD_AUDIO` / `NSMicrophoneUsageDescription`), `flutter_tts`
-  (replies read aloud; the manifest declares the `TTS_SERVICE` query),
+  (replies read aloud when the user asks; the manifest declares the `TTS_SERVICE` query),
   `qr_flutter` (VietQR on the payment screen). `record` 6.1+ builds with Kotlin
   2.2: if Gradle complains about the Kotlin version, raise
   `org.jetbrains.kotlin.android` in `android/settings.gradle` to 2.2.x.

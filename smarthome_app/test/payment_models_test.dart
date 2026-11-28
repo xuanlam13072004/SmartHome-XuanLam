@@ -17,7 +17,6 @@ void main() {
       'received_vnd': 20000,
       'status': 'review',
       'expires_at': '2026-11-22T05:00:00Z',
-      'mock': false,
       'transfer': {
         'bank_name': 'MBBank',
         'bank_bin': '970422',
@@ -30,13 +29,55 @@ void main() {
     });
     expect(order.open, isTrue);
     expect(order.paid, isFalse);
+    expect(order.reported, isFalse);
+    expect(order.canReport, isTrue);
     expect(order.transfer!.amount, 29000);
     expect(order.planName, 'Cơ bản');
   });
 
+  test('an order reported as paid waits for staff; a cancelled one says why', () {
+    final reported = PaymentOrder.fromJson({
+      'code': 'SHABCD2345',
+      'plan': {'code': 'pro', 'name': 'Nâng cao'},
+      'months': 1,
+      'amount_vnd': 99000,
+      'received_vnd': 0,
+      'status': 'reported',
+      'reported_at': '2026-11-29T01:00:00Z',
+    });
+    expect(reported.open, isTrue);
+    expect(reported.reported, isTrue);
+    expect(reported.canReport, isFalse);
+
+    final cancelled = PaymentOrder.fromJson({
+      'code': 'SHABCD2345',
+      'plan': {'code': 'pro', 'name': 'Nâng cao'},
+      'months': 1,
+      'amount_vnd': 99000,
+      'received_vnd': 0,
+      'status': 'cancelled',
+      'reported_at': '2026-11-29T01:00:00Z',
+      'staff_note': 'Chưa thấy tiền về',
+    });
+    expect(cancelled.open, isFalse);
+    expect(cancelled.reported, isFalse);
+    expect(cancelled.staffNote, 'Chưa thấy tiền về');
+
+    final late = PaymentOrder.fromJson({
+      'code': 'SHABCD2345',
+      'plan': {'code': 'basic', 'name': 'Cơ bản'},
+      'months': 1,
+      'amount_vnd': 49000,
+      'received_vnd': 49000,
+      'status': 'paid',
+      'applied_plan': {'code': 'pro', 'name': 'Nâng cao'},
+    });
+    expect(late.appliedPlanName, 'Nâng cao');
+  });
+
   test('options and plans', () {
     final options = PaymentOptions.fromJson({
-      'mode': 'mock',
+      'mode': 'bank',
       'available': true,
       'plans': [
         {
@@ -50,7 +91,7 @@ void main() {
         },
       ],
     });
-    expect(options.mock, isTrue);
+    expect(options.available, isTrue);
     expect(options.plans.single.prices.last.amount, 990000);
   });
 }

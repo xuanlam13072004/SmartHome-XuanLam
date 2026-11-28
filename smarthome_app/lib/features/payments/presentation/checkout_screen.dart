@@ -14,8 +14,9 @@ import '../data/payment_models.dart';
 import '../providers/payments_providers.dart';
 import '../widgets/payment_widgets.dart';
 
-/// The order's VietQR and transfer details, a countdown, and its status kept
-/// up to date (polling) until the transfer arrives.
+/// The order's VietQR and transfer details, a countdown, "Tôi đã chuyển khoản"
+/// once the money is sent, and its status kept up to date (polling) until
+/// the payment is confirmed.
 class CheckoutScreen extends ConsumerStatefulWidget {
   const CheckoutScreen({super.key, required this.code});
 
@@ -64,6 +65,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     }
   }
 
+  Future<void> _report(PaymentOrder order) => _act(() async {
+        await ref.read(paymentsApiProvider).report(order.code);
+        ref.invalidate(paymentOrdersProvider);
+      });
+
   Future<void> _act(Future<void> Function() action) async {
     setState(() => _acting = true);
     try {
@@ -101,31 +107,34 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 if (order.paid)
                   _Paid(order: order)
                 else if (order.status == 'cancelled')
-                  const _Notice(icon: LucideIcons.xCircle, text: 'Đơn hàng đã hủy.')
-                else if (order.status == 'expired')
+                  _Notice(
+                    icon: LucideIcons.xCircle,
+                    text: order.staffNote == null ? 'Đơn hàng đã hủy.' : 'Đơn hàng đã bị hủy. Lý do: ${order.staffNote}',
+                  )
+                else if (order.status == 'expired') ...[
                   const _Notice(
                     icon: LucideIcons.clock3,
-                    text: 'Mã QR đã hết hạn. Nếu bạn đã chuyển khoản đúng nội dung, gói vẫn được kích hoạt khi tiền đến. '
-                        'Nếu chưa, hãy tạo đơn mới.',
-                  )
-                else ...[
+                    text: 'Mã QR đã hết hạn. Nếu bạn đã chuyển khoản đúng nội dung, bấm "Tôi đã chuyển khoản" để kế toán '
+                        'kiểm tra; gói vẫn được kích hoạt khi tiền đến. Nếu chưa, hãy tạo đơn mới.',
+                  ),
+                  ReportTransferButton(order: order, busy: _acting, onReport: () => _report(order)),
+                ] else ...[
                   if (order.status == 'review')
                     _Notice(
                       icon: LucideIcons.info,
                       text: 'Đã nhận ${formatVnd(order.received)}, còn thiếu ${formatVnd(order.amount - order.received)}. '
                           'Chuyển nốt phần còn lại với cùng nội dung.',
                     ),
-                  if (order.mock)
-                    MockPaymentPanel(
-                      busy: _acting,
-                      onPay: () => _act(() async {
-                        await ref.read(paymentsApiProvider).simulate(order.code);
-                      }),
-                    ),
-                  if (order.transfer != null) TransferDetails(transfer: order.transfer!),
-                  if (order.expiresAt != null && order.status == 'pending') ...[
-                    const SizedBox(height: AppSpacing.sm),
-                    QrCountdown(until: order.expiresAt!),
+                  if (order.reported)
+                    ReportedTransfer(order: order)
+                  else ...[
+                    if (order.transfer != null) TransferDetails(transfer: order.transfer!),
+                    if (order.expiresAt != null && order.status == 'pending') ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      QrCountdown(until: order.expiresAt!),
+                    ],
+                    const SizedBox(height: AppSpacing.md),
+                    ReportTransferButton(order: order, busy: _acting, onReport: () => _report(order)),
                   ],
                   const SizedBox(height: AppSpacing.md),
                   Row(
@@ -134,13 +143,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                       const SizedBox(width: AppSpacing.sm),
                       Expanded(
                         child: Text(
-                          'Đang chờ tiền về. Gói được kích hoạt tự động, bạn không cần ở lại màn hình này.',
+                          'Gói được kích hoạt ngay khi tiền được xác nhận, bạn không cần ở lại màn hình này.',
                           style: context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant),
                         ),
                       ),
                     ],
                   ),
-                  if (order.status == 'pending') ...[
+                  if (order.status == 'pending' && !order.reported) ...[
                     const SizedBox(height: AppSpacing.md),
                     OutlinedButton(
                       onPressed: _acting
@@ -202,7 +211,8 @@ class _Paid extends StatelessWidget {
           Text('Thanh toán thành công', style: context.textTheme.titleLarge),
           if (order.planExpiresAt != null) ...[
             const SizedBox(height: AppSpacing.xs),
-            Text('Gói ${order.planName} dùng đến ${TimeFormat.dateTime(order.planExpiresAt!)}', textAlign: TextAlign.center),
+            Text('Gói ${order.appliedPlanName ?? order.planName} dùng đến ${TimeFormat.dateTime(order.planExpiresAt!)}',
+                textAlign: TextAlign.center),
           ],
           const SizedBox(height: AppSpacing.md),
           FilledButton(onPressed: () => context.pop(), child: const Text('Xong')),

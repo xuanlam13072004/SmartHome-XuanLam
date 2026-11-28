@@ -6,6 +6,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../core/core.dart';
+import '../../../core/utils/time_format.dart';
 import '../../../core/widgets/widgets.dart';
 import '../data/payment_models.dart';
 
@@ -76,30 +77,84 @@ class TransferDetails extends StatelessWidget {
   }
 }
 
-/// Test mode (PAYMENT_MODE=mock): no real money, a button pays the order.
-class MockPaymentPanel extends StatelessWidget {
-  const MockPaymentPanel({super.key, required this.busy, required this.onPay});
+/// "Tôi đã chuyển khoản": after transferring, the customer says so and staff
+/// look for the order code among the bank's incoming money. A dialog first,
+/// so a stray tap does not keep the order waiting for staff.
+class ReportTransferButton extends StatelessWidget {
+  const ReportTransferButton({super.key, required this.order, required this.busy, required this.onReport});
 
+  final PaymentOrder order;
   final bool busy;
-  final VoidCallback onPay;
+  final VoidCallback onReport;
+
+  Future<void> _confirm(BuildContext context) async {
+    final amount = order.transfer?.amount ?? (order.amount - order.received);
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Bạn đã chuyển khoản?'),
+        content: Text(
+          'Bấm "Đã chuyển" khi bạn đã chuyển ${formatVnd(amount)} với nội dung ${order.code}. '
+          'Kế toán sẽ kiểm tra khoản tiền này rồi kích hoạt gói, ứng dụng báo ngay khi xong.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Chưa')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Đã chuyển')),
+        ],
+      ),
+    );
+    if (yes == true) onReport();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return NeuCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    return FilledButton.icon(
+      onPressed: busy ? null : () => _confirm(context),
+      icon: const Icon(LucideIcons.badgeCheck, size: 18),
+      label: const Text('Tôi đã chuyển khoản'),
+    );
+  }
+}
+
+/// The order is reported as paid: staff are checking. The transfer details
+/// stay at hand, folded, in case the money has not left yet.
+class ReportedTransfer extends StatelessWidget {
+  const ReportedTransfer({super.key, required this.order, this.qrSize = 220});
+
+  final PaymentOrder order;
+  final double qrSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final at = order.reportedAt == null ? '' : ' lúc ${TimeFormat.dateTime(order.reportedAt!)}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        NeuCard(
+          child: Row(
             children: [
-              Icon(LucideIcons.flaskConical, color: context.neu.warningColor),
+              Icon(LucideIcons.hourglass, color: context.neu.warningColor),
               const SizedBox(width: AppSpacing.sm),
-              Expanded(child: Text('Chế độ thử nghiệm: không chuyển tiền thật.', style: context.textTheme.bodyMedium)),
+              Expanded(
+                child: Text(
+                  'Bạn đã báo chuyển khoản$at. Kế toán đang kiểm tra khoản tiền có nội dung ${order.code}, '
+                  'xong là gói được kích hoạt và ứng dụng báo ngay.',
+                  style: context.textTheme.bodyMedium,
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: AppSpacing.sm),
-          FilledButton(onPressed: busy ? null : onPay, child: const Text('Giả lập đã thanh toán')),
-        ],
-      ),
+        ),
+        if (order.transfer != null)
+          Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text('Xem lại thông tin chuyển khoản', style: context.textTheme.bodyMedium),
+              children: [TransferDetails(transfer: order.transfer!, qrSize: qrSize)],
+            ),
+          ),
+      ],
     );
   }
 }

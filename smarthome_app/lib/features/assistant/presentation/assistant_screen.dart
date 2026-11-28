@@ -8,6 +8,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 
 import '../../../core/core.dart';
 import '../../../core/navigation/app_routes.dart';
+import '../../../core/theme/theme_mode_controller.dart' show localPreferencesProvider;
 import '../../../core/utils/app_error_mapper.dart';
 import '../../../core/utils/time_format.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -37,6 +38,8 @@ const _suggestions = [
 /// operations the app normally confirms wait for a tap (or the password).
 /// The assistant also advises on plans and sells them here: after the user
 /// confirms, the order's QR appears in the chat and the result is announced.
+/// Replies are read aloud only when asked: the speaker on a message reads
+/// that one; the switch in the bar reads every new reply (remembered).
 /// Opened from a plan reminder ([renewPlan]), it starts with that plan's offer.
 class AssistantScreen extends ConsumerStatefulWidget {
   const AssistantScreen({super.key, this.renewPlan});
@@ -55,10 +58,16 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   final _tts = FlutterTts();
   final _stopwatch = Stopwatch();
   late final AssistantChat _chat;
-  StreamSubscription<String>? _speech;
+  StreamSubscription<ChatEntry>? _speech;
   Timer? _ticker;
   bool _recording = false;
-  bool _speak = true;
+
+  /// Read every new reply aloud (LocalPreferences; off by default).
+  bool _autoSpeak = false;
+
+  /// The message being read, and the one asked for last.
+  ChatEntry? _speaking;
+  ChatEntry? _queued;
   int _shown = 0;
 
   @override
@@ -66,9 +75,17 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     super.initState();
     unawaited(_tts.setLanguage('vi-VN'));
     unawaited(_tts.setSpeechRate(0.5));
+    _tts
+      ..setStartHandler(_onSpeechStart)
+      ..setCompletionHandler(_onSpeechEnd)
+      ..setCancelHandler(_onSpeechEnd)
+      ..setErrorHandler((_) => _onSpeechEnd());
+    unawaited(_loadAutoSpeak());
     _chat = ref.read(assistantChatProvider);
     _shown = _chat.entries.length;
-    _speech = _chat.speech.listen(_say);
+    _speech = _chat.speech.listen((entry) {
+      if (_autoSpeak) _read(entry);
+    });
     _chat
       ..addListener(_onChat)
       ..resume();
@@ -122,15 +139,58 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     });
   }
 
-  void _say(String text) {
-    if (_speak && text.isNotEmpty) unawaited(_tts.speak(text));
+  Future<void> _loadAutoSpeak() async {
+    final on = await ref.read(localPreferencesProvider).readAssistantAutoSpeak();
+    if (mounted) setState(() => _autoSpeak = on);
+  }
+
+  void _onSpeechStart() {
+    if (mounted && _queued != null && !identical(_speaking, _queued)) setState(() => _speaking = _queued);
+  }
+
+  void _onSpeechEnd() {
+    if (mounted && _speaking != null) setState(() => _speaking = null);
+  }
+
+  /// Reads [entry] aloud instead of whatever is being read.
+  void _read(ChatEntry entry) {
+    if (entry.text.isEmpty) return;
+    _queued = entry;
+    setState(() => _speaking = entry);
+    unawaited(_tts.stop().then((_) => _tts.speak(entry.text)));
+  }
+
+  void _stopReading() {
+    _queued = null;
+    unawaited(_tts.stop());
+    if (_speaking != null) setState(() => _speaking = null);
+  }
+
+  void _toggleRead(ChatEntry entry) {
+    if (identical(_speaking, entry)) {
+      _stopReading();
+    } else {
+      _read(entry);
+    }
+  }
+
+  Future<void> _toggleAutoSpeak() async {
+    final on = !_autoSpeak;
+    setState(() => _autoSpeak = on);
+    if (!on) _stopReading();
+    _snack(on ? 'Trợ lý sẽ tự đọc các câu trả lời mới.' : 'Đã tắt tự đọc. Bấm biểu tượng loa ở từng câu để nghe.');
+    try {
+      await ref.read(localPreferencesProvider).writeAssistantAutoSpeak(on);
+    } catch (_) {
+      // Not remembered this time; the switch still works until the chat closes.
+    }
   }
 
   Future<void> _sendText([String? preset]) async {
     final text = (preset ?? _input.text).trim();
     if (text.isEmpty || _chat.busy) return;
     _input.clear();
-    unawaited(_tts.stop());
+    _stopReading();
     await _chat.sendText(text);
   }
 
@@ -144,7 +204,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       _snack('Ứng dụng cần quyền dùng micro. Hãy cho phép trong phần Cài đặt của máy.');
       return;
     }
-    unawaited(_tts.stop());
+    _stopReading();
     try {
       await _recorder.start();
     } catch (_) {
@@ -195,7 +255,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   }
 
   Future<void> _reset() async {
-    unawaited(_tts.stop());
+    _stopReading();
     await _chat.reset();
   }
 
@@ -232,7 +292,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         offer: entry.offer!,
         state: entry.offerState,
         onBuy: (months) {
-          unawaited(_tts.stop());
+          _stopReading();
           unawaited(_chat.buy(entry, months));
         },
         onDismiss: () => _chat.dismissOffer(entry),
@@ -245,7 +305,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         draft: entry.draft!,
         state: entry.draftState,
         onSave: () {
-          unawaited(_tts.stop());
+          _stopReading();
           unawaited(_chat.saveDraft(entry));
         },
         onDismiss: () => _chat.dismissDraft(entry),
@@ -272,6 +332,8 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       onConfirm: (action) => _confirm(entry, action),
       onOption: busy ? null : _sendText,
       footer: _footer(entry),
+      speaking: identical(_speaking, entry),
+      onSpeak: entry.role == ChatRole.assistant && !entry.working ? () => _toggleRead(entry) : null,
     );
     final order = entry.orderCode == null ? null : _chat.order(entry.orderCode!);
     if (order == null) return bubble;
@@ -283,7 +345,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           order: order,
           replaced: _chat.isReplaced(order.code),
           busy: busy,
-          onSimulate: () => _chat.simulate(order.code),
+          onReport: () => _chat.report(order.code),
           onCancel: () => _chat.cancelOrder(order.code),
           onRenew: () => _chat.renew(order.code),
         ),
@@ -302,12 +364,9 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         title: const Text('Trợ lý'),
         actions: [
           IconButton(
-            tooltip: _speak ? 'Tắt đọc to' : 'Đọc to câu trả lời',
-            icon: Icon(_speak ? LucideIcons.volume2 : LucideIcons.volumeX),
-            onPressed: () {
-              setState(() => _speak = !_speak);
-              if (!_speak) unawaited(_tts.stop());
-            },
+            tooltip: _autoSpeak ? 'Tắt tự đọc câu trả lời' : 'Bật tự đọc câu trả lời',
+            icon: Icon(_autoSpeak ? LucideIcons.volume2 : LucideIcons.volumeX),
+            onPressed: _toggleAutoSpeak,
           ),
           IconButton(
             tooltip: 'Cuộc trò chuyện mới',

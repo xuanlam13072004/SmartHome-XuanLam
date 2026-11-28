@@ -7,15 +7,16 @@ import '../../../core/widgets/widgets.dart';
 import '../../payments/data/payment_models.dart';
 import '../../payments/widgets/payment_widgets.dart';
 
-/// An order made in the chat: its QR while it waits for the transfer, then
-/// what happened (paid, part paid, expired, cancelled).
+/// An order made in the chat: its QR while it waits for the transfer,
+/// "Tôi đã chuyển khoản" once the money is sent, then what happened (paid,
+/// part paid, expired, cancelled).
 class ChatOrderCard extends StatelessWidget {
   const ChatOrderCard({
     super.key,
     required this.order,
     required this.replaced,
     required this.busy,
-    required this.onSimulate,
+    required this.onReport,
     required this.onCancel,
     required this.onRenew,
   });
@@ -25,7 +26,7 @@ class ChatOrderCard extends StatelessWidget {
   /// A newer order took its place (the server cancelled this one).
   final bool replaced;
   final bool busy;
-  final VoidCallback onSimulate;
+  final VoidCallback onReport;
   final VoidCallback onCancel;
   final VoidCallback onRenew;
 
@@ -75,7 +76,7 @@ class ChatOrderCard extends StatelessWidget {
           color: context.neu.successColor,
           text: order.planExpiresAt == null
               ? 'Đã thanh toán'
-              : 'Đã thanh toán · gói ${order.planName} dùng đến ${TimeFormat.date(order.planExpiresAt!)}',
+              : 'Đã thanh toán · gói ${order.appliedPlanName ?? order.planName} dùng đến ${TimeFormat.date(order.planExpiresAt!)}',
         ),
       ];
     }
@@ -84,15 +85,27 @@ class ChatOrderCard extends StatelessWidget {
     }
     switch (order.status) {
       case 'cancelled':
-        return [const _Line(icon: LucideIcons.xCircle, text: 'Đơn đã hủy.')];
+        return [
+          _Line(
+            icon: LucideIcons.xCircle,
+            text: order.staffNote == null ? 'Đơn đã hủy.' : 'Đơn đã bị hủy. Lý do: ${order.staffNote}',
+          ),
+        ];
       case 'expired':
         return [
-          const _Line(icon: LucideIcons.clock3, text: 'Mã QR đã hết hạn.'),
+          const _Line(icon: LucideIcons.clock3, text: 'Mã QR đã hết hạn. Đã chuyển khoản rồi thì bấm "Tôi đã chuyển khoản".'),
           const SizedBox(height: AppSpacing.xs),
-          OutlinedButton.icon(
-            onPressed: busy ? null : onRenew,
-            icon: const Icon(LucideIcons.qrCode, size: 18),
-            label: const Text('Tạo mã mới'),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              ReportTransferButton(order: order, busy: busy, onReport: onReport),
+              OutlinedButton.icon(
+                onPressed: busy ? null : onRenew,
+                icon: const Icon(LucideIcons.qrCode, size: 18),
+                label: const Text('Tạo mã mới'),
+              ),
+            ],
           ),
         ];
     }
@@ -106,14 +119,16 @@ class ChatOrderCard extends StatelessWidget {
             text: 'Đã nhận ${formatVnd(order.received)}, còn thiếu ${formatVnd(order.amount - order.received)}.',
           ),
         ),
-      if (order.mock) ...[
-        MockPaymentPanel(busy: busy, onPay: onSimulate),
+      if (order.reported)
+        ReportedTransfer(order: order, qrSize: 180)
+      else ...[
+        if (order.transfer != null) TransferDetails(transfer: order.transfer!, qrSize: 180),
+        if (order.expiresAt != null && order.status == 'pending') ...[
+          const SizedBox(height: AppSpacing.xs),
+          QrCountdown(until: order.expiresAt!),
+        ],
         const SizedBox(height: AppSpacing.sm),
-      ],
-      if (order.transfer != null) TransferDetails(transfer: order.transfer!, qrSize: 180),
-      if (order.expiresAt != null && order.status == 'pending') ...[
-        const SizedBox(height: AppSpacing.xs),
-        QrCountdown(until: order.expiresAt!),
+        ReportTransferButton(order: order, busy: busy, onReport: onReport),
       ],
       const SizedBox(height: AppSpacing.xs),
       Row(
@@ -122,11 +137,13 @@ class ChatOrderCard extends StatelessWidget {
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
-              'Đang chờ tiền về, mình sẽ báo ngay trong cuộc trò chuyện này.',
+              order.reported
+                  ? 'Có kết quả mình sẽ báo ngay trong cuộc trò chuyện này.'
+                  : 'Chuyển xong thì bấm "Tôi đã chuyển khoản", mình báo ngay khi tiền được xác nhận.',
               style: context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant),
             ),
           ),
-          if (order.status == 'pending')
+          if (order.status == 'pending' && !order.reported)
             TextButton(onPressed: busy ? null : onCancel, child: const Text('Hủy đơn')),
         ],
       ),

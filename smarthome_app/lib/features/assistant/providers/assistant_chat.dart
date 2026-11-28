@@ -112,15 +112,15 @@ class AssistantChat extends ChangeNotifier {
 
   /// Orders replaced by a newer one (the server cancels them): no longer followed.
   final Set<String> _replaced = {};
-  final StreamController<String> _speech = StreamController<String>.broadcast();
+  final StreamController<ChatEntry> _speech = StreamController<ChatEntry>.broadcast();
   Timer? _poll;
   bool _busy = false;
   bool _disposed = false;
 
   bool get busy => _busy;
 
-  /// Lines the open chat may read aloud.
-  Stream<String> get speech => _speech.stream;
+  /// New assistant lines, which the open chat reads aloud when the user asked for it.
+  Stream<ChatEntry> get speech => _speech.stream;
 
   /// The chat screen is showing.
   bool get onScreen => _speech.hasListener;
@@ -138,7 +138,7 @@ class AssistantChat extends ChangeNotifier {
 
   void _say(ChatEntry entry) {
     entries.add(entry);
-    if (entry.text.isNotEmpty && !_speech.isClosed) _speech.add(entry.text);
+    if (entry.text.isNotEmpty && !_speech.isClosed) _speech.add(entry);
   }
 
   void _error(Object error) {
@@ -312,7 +312,11 @@ class AssistantChat extends ChangeNotifier {
     }
   }
 
-  Future<void> simulate(String code) => _act(() async => onOrderUpdate(await _payments.simulate(code)));
+  /// "Tôi đã chuyển khoản": the order waits for staff to find the money.
+  Future<void> report(String code) => _act(() async {
+        onOrderUpdate(await _payments.report(code));
+        _ref.invalidate(paymentOrdersProvider);
+      });
 
   Future<void> cancelOrder(String code) => _act(() async {
         await _payments.cancel(code);

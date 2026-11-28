@@ -20,6 +20,8 @@ class ChatBubble extends StatelessWidget {
     this.onConfirm,
     this.onOption,
     this.footer,
+    this.speaking = false,
+    this.onSpeak,
   });
 
   final bool fromUser;
@@ -36,6 +38,12 @@ class ChatBubble extends StatelessWidget {
   final void Function(AssistantAction action)? onConfirm;
   final void Function(String option)? onOption;
   final Widget? footer;
+
+  /// This message is being read aloud.
+  final bool speaking;
+
+  /// Read it aloud, or stop; null: no speaker button (the user's own messages).
+  final VoidCallback? onSpeak;
 
   @override
   Widget build(BuildContext context) {
@@ -86,6 +94,17 @@ class ChatBubble extends StatelessWidget {
                       const SizedBox(width: 4),
                     ],
                     Flexible(child: Text(text, style: TextStyle(color: foreground))),
+                    if (onSpeak != null && text.isNotEmpty)
+                      IconButton(
+                        tooltip: speaking ? 'Dừng đọc' : 'Đọc câu này',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 24),
+                        iconSize: 18,
+                        color: speaking ? context.colorScheme.primary : foreground.withValues(alpha: 0.7),
+                        icon: Icon(speaking ? LucideIcons.stopCircle : LucideIcons.volume2),
+                        onPressed: onSpeak,
+                      ),
                   ],
                 ),
               for (final action in actions) _ActionRow(action: action, onConfirm: onConfirm),
