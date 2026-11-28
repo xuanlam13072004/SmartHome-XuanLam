@@ -33,9 +33,14 @@ const envSchema = z.object({
     // Assistant (docs/architecture/assistant.md). Without a key the assistant answers 503.
     GEMINI_API_KEY: z.string().default(''),
     GEMINI_MODEL: z.string().regex(/^[a-z0-9.-]+$/).default('gemini-3.8-flash'),
+    // Asked when GEMINI_MODEL is busy at Google (503, 500) or its quota is used up (429); empty = none.
+    GEMINI_FALLBACK_MODEL: z.string().regex(/^([a-z0-9.-]+)?$/).default('gemini-3.6-flash'),
     GEMINI_API_URL: z.string().url().default('https://generativelanguage.googleapis.com/v1beta'),
     // minimal | low | medium | high; empty sends no thinking setting (models without levels).
     GEMINI_THINKING_LEVEL: z.enum(['', 'minimal', 'low', 'medium', 'high']).default('low'),
+    // How long one Gemini call may take. A turn makes at most two calls (history,
+    // weather), and the app waits 90 s for the whole turn: keep it at 40 s or less.
+    GEMINI_TIMEOUT_MS: z.coerce.number().int().min(5000).max(40000).default(40000),
     // Tokens per day for the whole system (protects the shared API key), assistant log retention.
     ASSISTANT_DAILY_TOKEN_CAP: z.coerce.number().int().positive().default(3000000),
     ASSISTANT_TURN_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),

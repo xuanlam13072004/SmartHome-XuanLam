@@ -2,9 +2,9 @@
 # Docker named volumes (bottom of this file), inside Docker Desktop's disk
 # image: put that image on drive E: in Docker Desktop → Settings → Resources →
 # Advanced → Disk image location. Backups: scripts/backup.ps1 writes to
-# E:/smarthome_data/backups. Other groups: docker-compose.admin-console.yml
-# (the Console) and docker-compose.simulator.yml (the Device Simulator, on this
-# computer or another one); see docs/architecture/load-testing.md.
+# E:/smarthome_data/backups. The company's tools (Admin Console + Device
+# Simulator) are another group, docker-compose.admin-console.yml, on this
+# computer or another one; see docs/architecture/load-testing.md.
 
 networks:
   smarthome_net:
@@ -162,7 +162,11 @@ services:
       # Assistant (docs/architecture/assistant.md). Empty key = assistant off (503).
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      # Asked when GEMINI_MODEL is busy at Google ("high demand") or out of quota; empty = none.
+      GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL-gemini-3.6-flash}
       GEMINI_THINKING_LEVEL: ${GEMINI_THINKING_LEVEL-low}
+      # Seconds one Gemini call may take (in ms, at most 40000: the app waits 90 s per turn).
+      GEMINI_TIMEOUT_MS: ${GEMINI_TIMEOUT_MS:-40000}
       # Weather at home (docs/architecture/weather.md): live = Open-Meteo (no key),
       # mock = set in the Admin Console, off = none.
       WEATHER_MODE: ${WEATHER_MODE:-live}
@@ -297,9 +301,9 @@ services:
       db-initialize:
         condition: service_completed_successfully
 
-  # The Admin Console runs as its own group: docker-compose.admin-console.yml
-  # (docs/architecture/admin.md). The Device Simulator too, on this computer or
-  # another: docker-compose.simulator.yml (docs/architecture/load-testing.md).
+  # The Admin Console and the Device Simulator run as their own group,
+  # docker-compose.admin-console.yml, on this computer or another one; they
+  # reach the system through its published ports (docs/architecture/admin.md).
 
   # Cloudflare Tunnel (docs/cloudflare-tunnel.md): api-datn / ws-datn public
   # hostnames and the private route to the media relay for WARP phones.

@@ -253,8 +253,19 @@ failed · refused, `pending_id`, `confirmation`), `clarification` (`question`,
 or null, `draft` (see above) or null, `usage`.
 
 Config (root `.env`): `GEMINI_API_KEY` (empty = assistant off, 503),
-`GEMINI_MODEL`, `GEMINI_THINKING_LEVEL`. Free-tier keys: Google may use prompts
-to improve its products.
+`GEMINI_MODEL`, `GEMINI_THINKING_LEVEL` (the levels depend on the model:
+`gemini-3.8-flash` accepts low, medium, high and answers 400 to `minimal`;
+`low` is the fastest it allows),
+`GEMINI_TIMEOUT_MS` (one call, default and at most 40 000: a turn makes at
+most two calls and the app waits 90 s), `GEMINI_FALLBACK_MODEL` (default
+`gemini-3.6-flash`, empty = none): asked with the same request when the first
+model answers 503 "high demand", 500 or 429; a timeout or any other refusal
+does not fall back. A Gemini call that fails answers 503
+`ASSISTANT_UNAVAILABLE` ("Trợ lý đang tạm dừng…") and logs why: `Gemini
+unreachable` with `reason` (`timeout_40s`, `ECONNRESET`…) or `Gemini request
+failed` with Google's `status`. Free-tier keys: Google may use prompts to
+improve its products, and answer slowly at busy times (2026-11-28: 12 s for
+"Chào bạn" with thinking `low`).
 
 ## Prompt test set
 
