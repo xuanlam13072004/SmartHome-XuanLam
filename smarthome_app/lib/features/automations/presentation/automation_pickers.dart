@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/core.dart';
 import '../../../core/utils/app_error_mapper.dart';
+import '../../rooms/data/room_models.dart';
 import '../../rooms/providers/rooms_providers.dart';
 import '../automation_labels.dart';
 import '../data/automation_models.dart';
@@ -163,7 +164,7 @@ class _DevicePicker<T> extends ConsumerWidget {
                   return Padding(padding: const EdgeInsets.all(AppSpacing.lg), child: Text(empty));
                 }
                 // The weather at home first, then by this account's rooms, in the rooms' order; no room last.
-                final order = {for (final room in rooms?.rooms ?? const []) room.id: room.position};
+                final order = {for (final room in rooms?.rooms ?? const <Room>[]) room.id: room.position};
                 int rank(AutomationDevice device) => device.isWeather ? -1 : order[device.roomId] ?? 1 << 20;
                 usable.sort((a, b) {
                   final left = rank(a);

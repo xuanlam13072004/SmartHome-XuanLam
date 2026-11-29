@@ -43,7 +43,7 @@ Map<String, dynamic> _json() => {
           {'event_name': 'smoke_threshold_crossed', 'label': 'Khói vượt ngưỡng', 'count': 3},
         ],
       },
-      'commands': {'total': 0, 'per_bucket': [0, 0, 0], 'by_operation': []},
+      'commands': {'total': 0, 'per_bucket': [0, 0, 0], 'by_operation': <Object?>[]},
       'generated_at': '2026-11-22T09:30:00.000Z',
     };
 

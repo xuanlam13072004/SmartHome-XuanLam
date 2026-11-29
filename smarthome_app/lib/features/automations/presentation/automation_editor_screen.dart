@@ -93,9 +93,11 @@ class _AutomationEditorScreenState extends ConsumerState<AutomationEditorScreen>
   Future<void> _chooseTrigger(String kind, {AutomationTrigger? current}) async {
     switch (kind) {
       case 'state':
-        final state = current?.state != null
-            ? await reeditComparison(context, ref, current!.state!, condition: false)
-            : await pickStateComparison(context, condition: false);
+        final previous = current?.state;
+        final picking = previous != null
+            ? reeditComparison(context, ref, previous, condition: false)
+            : pickStateComparison(context, condition: false);
+        final state = await picking;
         if (state != null) _setTrigger(AutomationTrigger.state(state));
       case 'event':
         final event = await pickDeviceEvent(context);

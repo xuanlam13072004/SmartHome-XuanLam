@@ -121,7 +121,7 @@ class AutomationDevice {
       );
 }
 
-/// "<device>: <state> <operator> <value>" — a state trigger or a condition.
+/// `<device>: <state> <operator> <value>` — a state trigger or a condition.
 class StateComparison {
   const StateComparison({
     required this.mac,

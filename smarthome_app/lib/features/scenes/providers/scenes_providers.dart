@@ -131,11 +131,12 @@ final sceneRunProvider =
 class SceneRunController extends AutoDisposeFamilyAsyncNotifier<SceneRun, String> {
   Timer? _poll;
 
+  /// [arg] is the run's id.
   @override
-  Future<SceneRun> build(String runId) async {
+  Future<SceneRun> build(String arg) async {
     SceneRun? pushed;
     final subscription = ref.watch(realtimeRepositoryProvider).eventStream.listen((event) {
-      if (event is SceneRunEvent && event.run['id'] == runId) {
+      if (event is SceneRunEvent && event.run['id'] == arg) {
         pushed = SceneRun.fromJson(event.run);
         if (state.hasValue) _set(pushed!);
       }
@@ -144,7 +145,7 @@ class SceneRunController extends AutoDisposeFamilyAsyncNotifier<SceneRun, String
       subscription.cancel();
       _poll?.cancel();
     });
-    final fetched = await ref.watch(scenesApiProvider).fetchRun(runId);
+    final fetched = await ref.watch(scenesApiProvider).fetchRun(arg);
     final run = pushed != null && _progress(pushed!) > _progress(fetched) ? pushed! : fetched;
     _schedulePoll(run);
     return run;

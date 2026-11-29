@@ -18,7 +18,7 @@ void main() {
     final notice = event as AccountNotificationEvent;
     expect(notice.event, 'plan_expiring');
     expect((notice.data['plan'] as Map)['code'], 'basic');
-    expect(WsEventParser.parse(jsonEncode({'event': 'plan_expired', 'data': {}})), isA<AccountNotificationEvent>());
+    expect(WsEventParser.parse(jsonEncode({'event': 'plan_expired', 'data': <String, Object?>{}})), isA<AccountNotificationEvent>());
   });
 
   test('a plan reminder opens the chat with that plan offered', () {

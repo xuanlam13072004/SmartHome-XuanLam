@@ -34,9 +34,9 @@ void main() {
     final asked = AssistantReply.fromJson({
       'reply': 'Bạn muốn khóa cửa nào?',
       'outcome': 'clarify',
-      'actions': [],
+      'actions': <Object?>[],
       'clarification': {'question': 'Bạn muốn khóa cửa nào?', 'options': ['Cửa chính', 'Cửa sau']},
-      'usage': {},
+      'usage': <String, Object?>{},
     });
     expect(asked.options, ['Cửa chính', 'Cửa sau']);
     expect(asked.transcript, isNull);
@@ -62,7 +62,7 @@ void main() {
     final reply = AssistantReply.fromJson({
       'reply': 'Bạn xác nhận mua gói Cơ bản 1 tháng, giá 49.000đ nhé?',
       'outcome': 'confirm',
-      'actions': [],
+      'actions': <Object?>[],
       'offer': {
         'plan': {'code': 'basic', 'name': 'Cơ bản'},
         'months': 1,
@@ -71,7 +71,7 @@ void main() {
           {'months': 12, 'amount_vnd': 490000},
         ],
       },
-      'usage': {},
+      'usage': <String, Object?>{},
     });
     expect(reply.offer?.planCode, 'basic');
     expect(reply.offer?.chosen?.amount, 49000);
@@ -86,9 +86,9 @@ void main() {
     expect(open.months, isNull);
     expect(open.chosen, isNull);
     expect(ChatTexts.offerFromList(open), 'Gói Nâng cao: 1 tháng 99.000đ, 12 tháng 990.000đ. Bạn muốn mua 1 tháng hay 12 tháng?');
-    expect(PlanOffer.fromJson({'plan': {'code': 'basic'}, 'months': 6, 'prices': []}).months, isNull,
+    expect(PlanOffer.fromJson({'plan': {'code': 'basic'}, 'months': 6, 'prices': <Object?>[]}).months, isNull,
         reason: 'months without a price are not offered');
-    expect(AssistantReply.fromJson({'reply': 'Chào bạn', 'usage': {}}).offer, isNull);
+    expect(AssistantReply.fromJson({'reply': 'Chào bạn', 'usage': <String, Object?>{}}).offer, isNull);
   });
 
   test('what the chat says as an order changes', () {
@@ -116,7 +116,7 @@ void main() {
     final reply = AssistantReply.fromJson({
       'reply': 'Mình soạn sẵn tự động hóa "Đóng mái buổi tối"…',
       'outcome': 'confirm',
-      'actions': [],
+      'actions': <Object?>[],
       'draft': {
         'id': 'abcDEF123456',
         'kind': 'automation',
@@ -130,7 +130,7 @@ void main() {
         ],
         'notify': null,
       },
-      'usage': {},
+      'usage': <String, Object?>{},
     });
     final draft = reply.draft!;
     expect(draft.automation, isTrue);
@@ -138,7 +138,7 @@ void main() {
     expect(draft.conditions.single, startsWith('Nếu Mái che'));
     expect(draft.steps.last.delay, 'sau 30 giây');
     expect(draft.window, isNull);
-    final scene = AssistantDraft.fromJson({'id': 'x', 'kind': 'scene', 'name': 'Về nhà', 'steps': []});
+    final scene = AssistantDraft.fromJson({'id': 'x', 'kind': 'scene', 'name': 'Về nhà', 'steps': <Object?>[]});
     expect(scene.automation, isFalse);
     expect(scene.trigger, isNull);
   });
@@ -148,7 +148,7 @@ void main() {
       'message': 'hôm qua cửa mở mấy lần',
       'reply': 'Hôm qua (22/11) cửa chính được mở 3 lần.',
       'outcome': 'chat',
-      'actions': const [],
+      'actions': const <Object?>[],
       'charts': [
         {'mac': 'AA:00:00:00:00:01', 'device': 'Cửa chính', 'range': '24h'},
         {'device': 'không có mac'},

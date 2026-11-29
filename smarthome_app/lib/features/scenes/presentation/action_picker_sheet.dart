@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/core.dart';
 import '../../../core/utils/app_error_mapper.dart';
+import '../../rooms/data/room_models.dart';
 import '../../rooms/providers/rooms_providers.dart';
 import '../data/scene_models.dart';
 import '../providers/scenes_providers.dart';
@@ -65,7 +66,7 @@ class _ActionPickerSheet extends ConsumerWidget {
                   );
                 }
                 // Grouped by this account's rooms, in the rooms' order; no room last.
-                final order = {for (final room in rooms?.rooms ?? const []) room.id: room.position};
+                final order = {for (final room in rooms?.rooms ?? const <Room>[]) room.id: room.position};
                 final sorted = [...devices]..sort((a, b) {
                     final left = order[a.roomId] ?? 1 << 20;
                     final right = order[b.roomId] ?? 1 << 20;
