@@ -25,7 +25,7 @@ const knownLabels: Record<string, string> = {
   contract_error: 'Lỗi phiên bản Product',
   awaiting_claim: 'Chờ ghép nối',
   mqtt_error: 'Lỗi MQTT',
-  auth_rejected: 'Broker từ chối đăng nhập',
+  auth_rejected: 'Broker từ chối đăng nhập, sẽ thử lại',
   connecting: 'Đang kết nối',
   locked: 'Đã khóa',
   unlocked: 'Đã mở khóa',

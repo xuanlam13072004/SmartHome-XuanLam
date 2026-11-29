@@ -102,8 +102,10 @@ export interface RuntimeTransportCoordinator {
     onBrokerUnavailable(device: DeviceRuntime): void;
     /** The device's own broker login (username = MAC), from its registry record. */
     brokerCredentials(mac: string): Promise<BrokerCredentials>;
-    /** The broker refused the login of a device that was connected (retired, password changed). */
+    /** The broker refused the device's login (retired, password changed, or its login table unreadable for a while). */
     onBrokerLoginRefused(mac: string, error: unknown): void;
+    /** Connects the device again later, paced and slowly like any refusal (the connect scheduler). */
+    reconnectAfterRefusal(device: DeviceRuntime): void;
     /** Retained assignment received on this device's own topology topic. */
     onTopologyMessage(mac: string, payload: Buffer): Promise<void>;
 }
@@ -254,15 +256,21 @@ export class DeviceRuntime {
 
     /** False once disposed or refused by the broker: queued connection attempts are dropped (connect scheduler). */
     get canConnect(): boolean {
-        return !this.disposed && !this.loginRefused;
+        return !this.disposed;
     }
 
-    /** The broker refused this device's login: it stays off (no telemetry, no retries) until reconnected by hand. */
-    markLoginRefused(): void {
+    /**
+     * The broker refused this device's login: no telemetry until a login works
+     * again (the connect scheduler keeps trying, a minute and more apart).
+     * Returns true for the first refusal of a series, the one worth reporting.
+     */
+    markLoginRefused(): boolean {
+        const first = !this.loginRefused;
         this.loginRefused = true;
         this.stopTelemetry();
         this.stopPresenceHeartbeat();
         void this.updateRuntimeState('auth_rejected');
+        return first;
     }
 
     /** The last telemetry packet this device published (what "MQTT gần nhất" shows). */
@@ -316,7 +324,8 @@ export class DeviceRuntime {
     async connect(): Promise<void> {
         if (this.disposed) throw new Error('Virtual device runtime has been disposed');
         this.desiredOnline = true;
-        this.loginRefused = false;
+        // A refused login stays marked until a login works ('connect' clears it),
+        // so a series of refusals is reported once.
         this.resumeRoofMotionFromState();
         await this.reconcileTransport();
     }
@@ -743,7 +752,7 @@ export class DeviceRuntime {
         if (this.connectPromise) return this.connectPromise;
 
         // A refused login is not retried here: the connect scheduler reports it
-        // and the device stays off until someone looks at it.
+        // and tries again later, paced with every other device.
         const connecting = this.transportCoordinator.brokerCredentials(this.mac)
             .then(credentials => this.openBrokerConnection(credentials));
         this.connectPromise = connecting;
@@ -777,6 +786,7 @@ export class DeviceRuntime {
             client.once('connect', onInitialConnect);
 
             client.on('connect', () => {
+                this.loginRefused = false;
                 this.logger.info(
                     { transportMode: this.effectiveTransportMode },
                     'Virtual device broker transport connected',
@@ -818,12 +828,13 @@ export class DeviceRuntime {
             client.on('error', (error) => {
                 if (established && isLoginRefused(error)) {
                     // The login worked before and is refused now: the device was
-                    // retired or its password changed. Reconnecting would only
-                    // knock on the broker every few seconds, forever.
+                    // retired, its password changed, or the broker cannot read its
+                    // login table for a while. MQTT.js would knock every few
+                    // seconds; the connect scheduler tries again minutes apart.
                     client.end(true);
                     if (this.mqttClient === client) this.mqttClient = null;
-                    this.markLoginRefused();
                     this.transportCoordinator.onBrokerLoginRefused(this.mac, error);
+                    this.transportCoordinator.reconnectAfterRefusal(this);
                     return;
                 }
                 this.logger.error({ err: error }, 'Virtual device MQTT error');

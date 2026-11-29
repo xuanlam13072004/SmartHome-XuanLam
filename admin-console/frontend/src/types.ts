@@ -460,6 +460,8 @@ export interface Overview {
     connected_total: number
     failed_attempts_total: number
     refused_total: number
+    /** Devices whose last login was refused, waiting for their next (slow) try. */
+    refused_devices: number
   }
   limits: {
     mqtt_connects_per_second: number

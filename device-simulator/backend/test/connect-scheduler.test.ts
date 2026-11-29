@@ -59,7 +59,7 @@ test('connections start at the configured rate and never more than the concurren
     assert.ok(slowStarts[14] >= 400, `15th connection started at ${slowStarts[14]} ms`);
 });
 
-test('a failed connection is retried later without blocking others; a refused login is reported, not retried', async () => {
+test('a failed connection is retried later without blocking others; a refused login is reported and retried slowly', async () => {
     const scheduler = new ConnectScheduler(logger, 100, 10);
     const refused: string[] = [];
     scheduler.setRefusedListener(mac => refused.push(mac));
@@ -76,20 +76,40 @@ test('a failed connection is retried later without blocking others; a refused lo
     }));
     scheduler.submit(target('AA:00:00:00:00:03', async () => { healthy += 1; }));
     while (scheduler.stats().connected_total + scheduler.stats().refused_total < 2) await tick(5);
+    while (scheduler.stats().retrying < 2) await tick(5);
     const stats = scheduler.stats();
     assert.equal(healthy, 1);
     assert.equal(rejected, 1);
     assert.deepEqual(refused, ['AA:00:00:00:00:02']);
     assert.equal(flaky, 1);
-    assert.equal(stats.retrying, 1, 'the timed-out device waits for its retry');
+    // EMQX refuses every login while it cannot read its login table: a refusal waits, it is not the end.
+    assert.equal(stats.retrying, 2, 'the timed-out and the refused device both wait for their retry');
     assert.equal(stats.failed_attempts_total, 1);
+    assert.equal(stats.refused_total, 1);
+    assert.equal(stats.refused_devices, 1);
 
     // Submitting a device again while it waits does not add a second attempt.
     scheduler.submit(target('AA:00:00:00:00:01', async () => { flaky += 100; }));
     assert.equal(scheduler.stats().queued, 0);
     // Forgetting it (stopped, unpaired, cleaned) drops the retry.
     scheduler.forget('AA:00:00:00:00:01');
+    scheduler.forget('AA:00:00:00:00:02');
     assert.equal(scheduler.stats().retrying, 0);
+    assert.equal(scheduler.stats().refused_devices, 0);
+    scheduler.stop();
+});
+
+test('a refusal waits a minute or more; a device refused after it was connected waits the same', () => {
+    // Attempt 5 = 80 s ± 30 %, then 160 s, then the 5-minute cap.
+    assert.equal(retryDelayMs(5, () => 0.5), 80_000);
+    assert.equal(retryDelayMs(7, () => 0.5), 300_000);
+    const scheduler = new ConnectScheduler(logger, 100, 10);
+    let attempts = 0;
+    scheduler.submit(target('AA:00:00:00:00:04', async () => { attempts += 1; }), { afterRefusal: true });
+    const stats = scheduler.stats();
+    assert.equal(stats.queued, 0, 'not tried at once');
+    assert.equal(stats.retrying, 1);
+    assert.equal(attempts, 0);
     scheduler.stop();
 });
 

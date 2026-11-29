@@ -78,10 +78,7 @@ export class RuntimeManager implements RuntimeTransportCoordinator {
      */
     async start(): Promise<void> {
         this.shuttingDown = false;
-        this.connects().setRefusedListener((mac, error) => {
-            this.devices.get(normalizeMac(mac))?.markLoginRefused();
-            this.onBrokerLoginRefused(mac, error);
-        });
+        this.connects().setRefusedListener((mac, error) => this.onBrokerLoginRefused(mac, error));
         await probeMqtt();
     }
 
@@ -107,19 +104,31 @@ export class RuntimeManager implements RuntimeTransportCoordinator {
         return resolved;
     }
 
-    /** Reported once per refusal; the device stays off until someone reconnects it. */
+    /**
+     * Marks the device; the first refusal of a series is reported (the
+     * scheduler keeps trying, so the device comes back by itself once the
+     * broker accepts it again).
+     */
     onBrokerLoginRefused(macInput: string, error: unknown): void {
         const mac = normalizeMac(macInput);
+        // Read the password from the registry again at the next try.
         this.brokerLogins.delete(mac);
-        const runId = this.devices.get(mac)?.runId;
+        const device = this.devices.get(mac);
+        if (device && !device.markLoginRefused()) return;
         void recordSimulatorEvent({
             type: 'device.mqtt_login_refused',
             severity: 'error',
-            ...(runId ? { run_id: runId } : {}),
+            ...(device ? { run_id: device.runId } : {}),
             mac,
-            message: 'Broker từ chối đăng nhập của thiết bị ảo (thiết bị đã bị hủy ở xưởng hoặc mật khẩu MQTT không khớp).',
+            message: 'Broker từ chối đăng nhập của thiết bị ảo; Simulator sẽ thử lại vài phút một lần '
+                + '(thiết bị đã bị hủy ở xưởng, mật khẩu MQTT không khớp, hoặc broker tạm thời không đọc được bảng đăng nhập).',
             data: { error: error instanceof Error ? error.message : String(error) },
         }).catch(() => undefined);
+    }
+
+    /** A connected device was refused: connect it again later, slowly (connect-scheduler.ts). */
+    reconnectAfterRefusal(device: DeviceRuntime): void {
+        this.submitConnect(device, { afterRefusal: true });
     }
 
     /**
@@ -129,12 +138,16 @@ export class RuntimeManager implements RuntimeTransportCoordinator {
      * cannot connect is retried later without failing anything else.
      */
     scheduleConnect(device: DeviceRuntime): void {
+        this.submitConnect(device);
+    }
+
+    private submitConnect(device: DeviceRuntime, options: { afterRefusal?: boolean } = {}): void {
         const mac = device.id;
         this.connects().submit({
             mac,
             connect: () => device.connect(),
             wantsConnection: () => !this.shuttingDown && this.devices.get(mac) === device && device.canConnect,
-        });
+        }, options);
     }
 
     setFactoryLifecycleListener(listener: FactoryLifecycleListener | null): void {

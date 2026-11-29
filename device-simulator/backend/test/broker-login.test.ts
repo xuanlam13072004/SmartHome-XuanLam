@@ -15,7 +15,7 @@ const runtimeWith = (transport: Record<string, unknown>) => new DeviceRuntime(
     { isRelayAvailable: () => false, onBrokerUnavailable() {}, onBrokerAvailable() {}, ...transport } as any,
 );
 
-test('a refused login is not retried by the device: it is reported once and the device stays off', async () => {
+test('a refused login is not looped by the device; it is marked once and can still connect later', async () => {
     let attempts = 0;
     const runtime = runtimeWith({
         brokerCredentials: async () => ({ username: MAC, password: 'stored' }),
@@ -28,9 +28,10 @@ test('a refused login is not retried by the device: it is reported once and the 
     await assert.rejects((runtime as any).ensureBrokerConnection(), /Not authorized/);
     assert.equal(attempts, 1);
     assert.equal(runtime.canConnect, true, 'the connect scheduler decides; the device does not loop');
-    runtime.markLoginRefused();
-    assert.equal(runtime.canConnect, false);
+    assert.equal(runtime.markLoginRefused(), true, 'the first refusal of a series is the one reported');
+    assert.equal(runtime.markLoginRefused(), false);
     assert.equal(runtime.liveRuntimeState, 'auth_rejected');
+    assert.equal(runtime.canConnect, true, 'the scheduler tries again later (EMQX may only be unable to read its logins)');
 });
 
 test('the broker login comes from the registry record; nothing is created on the fly', async () => {
@@ -41,24 +42,25 @@ test('the broker login comes from the registry record; nothing is created on the
         updateOne: async () => { throw new Error('the login is never written by the runtime'); },
     }) };
     const scheduler = { submit() {}, forget() {}, setRefusedListener() {} };
-    const manager = new RuntimeManager(logger, () => db as any, () => scheduler);
+    const manager = new RuntimeManager(logger, () => db as any, () => scheduler as any);
     assert.deepEqual(await manager.brokerCredentials('aa:00:00:00:00:21'), { username: MAC, password: 'factory-made-password' });
     assert.deepEqual(await manager.brokerCredentials(MAC), { username: MAC, password: 'factory-made-password' });
     assert.equal(reads, 1, 'kept in memory after the first read');
     await assert.rejects(manager.brokerCredentials('AA:00:00:00:00:99'), /has no MQTT login/);
 });
 
-test('devices are connected through the scheduler; a refusal it reports marks the device', async () => {
+test('devices are connected through the scheduler; a refusal marks the device and it is tried again slowly', async () => {
     const submitted: any[] = [];
+    const options: any[] = [];
     let refusedListener: ((mac: string, error: unknown) => void) | null = null;
     const forgotten: string[] = [];
     const scheduler = {
-        submit: (target: any) => { submitted.push(target); },
+        submit: (target: any, option: any) => { submitted.push(target); options.push(option ?? {}); },
         forget: (mac: string) => { forgotten.push(mac); },
         setRefusedListener: (listener: any) => { refusedListener = listener; },
     };
     const db = { collection: () => ({ findOne: async () => null, updateOne: async () => undefined }) };
-    const manager = new RuntimeManager(logger, () => db as any, () => scheduler);
+    const manager = new RuntimeManager(logger, () => db as any, () => scheduler as any);
     (manager as any).start = RuntimeManager.prototype.start;
     await manager.start().catch(() => undefined); // the broker port check fails here; the listener is set first
     const device = manager.addDevice('run', MAC, roof, 30000, 0, 0, 0);
@@ -74,7 +76,12 @@ test('devices are connected through the scheduler; a refusal it reports marks th
 
     refusedListener!(MAC, Object.assign(new Error('Not authorized'), { code: 5 }));
     assert.equal(device.liveRuntimeState, 'auth_rejected');
-    assert.equal(submitted[0].wantsConnection(), false, 'a refused device is not queued again');
+    assert.equal(submitted[0].wantsConnection(), true, 'the scheduler keeps its retry: a refusal is not the end');
+
+    // Refused after it was connected: handed back to the scheduler, to wait like any refusal.
+    manager.reconnectAfterRefusal(device);
+    assert.equal(submitted.length, 2);
+    assert.deepEqual(options[1], { afterRefusal: true });
 
     (device as any).dispose = async () => undefined;
     await manager.removeDevice(MAC);

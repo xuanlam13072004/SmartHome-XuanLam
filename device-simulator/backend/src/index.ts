@@ -10,7 +10,7 @@ import {
     initMongo,
     pingMongo,
 } from './infrastructure/mongodb/client';
-import { probeMqtt } from './infrastructure/mqtt/client';
+import { probeMqttLogin } from './infrastructure/mqtt/client';
 import { stopConnectScheduler } from './runtime/connect-scheduler';
 import { apiGateway } from './infrastructure/api-gateway/client';
 import { loadCatalog, getCachedCatalog } from './catalog/loader';
@@ -170,7 +170,8 @@ export const buildApp = async (): Promise<{
             // The factory key is right (a status read of a MAC nobody uses).
             factory_api: await runCheck(() => apiGateway.factoryDeviceStatus(['02:00:00:00:00:00'])),
             mongodb: await runCheck(() => pingMongo()),
-            mqtt: await runCheck(() => probeMqtt()),
+            // A real login answer (refused, as it should be), not only an open port.
+            mqtt: await runCheck(() => probeMqttLogin()),
             catalog: await runCheck(async () => {
                 if (getCachedCatalog().length === 0) throw new Error('Product catalog is empty');
             }),
@@ -191,6 +192,10 @@ export const buildApp = async (): Promise<{
     await startDependency('Virtual camera storage', () => getMediaStore().init(), app.log);
     const runtimeManager = getRuntimeManager(app.log);
     await startDependency('MQTT broker', () => runtimeManager.start(), app.log);
+    await probeMqttLogin().catch((error) => app.log.warn(
+        { err: error },
+        'The MQTT broker does not answer logins; virtual devices keep retrying until it does',
+    ));
     // Registers the claim/unpair listener before any device runtime starts.
     getFactoryService(app.log);
     const metricsService = getRunMetricsService(app.log);

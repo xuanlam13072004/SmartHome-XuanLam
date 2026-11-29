@@ -55,7 +55,8 @@ App và backend không phân biệt thiết bị thật hay ảo.
    PhoWhisper ~1,5 GB; cần khoảng 1,5 GB RAM cho riêng dịch vụ này).
 4. Admin Console + Simulator (nhóm riêng `admin-console` trong Docker), chạy sau hệ thống:
    `docker compose -f docker-compose.admin-console.yml up -d --build`. Nhóm này chỉ nói
-   chuyện với hệ thống qua cổng 3000/1883/8090, nên chạy được cùng máy hoặc máy khác
+   chuyện với hệ thống qua cửa công khai (API 3000, MQTT 1883, media 8090): cùng máy thì
+   qua mạng Docker `smarthome-public` do hệ thống tạo, máy khác thì qua IP
    (`SMARTHOME_SYSTEM_HOST`, `docs/architecture/load-testing.md`, mục "One computer or two").
    Tạo admin gốc một lần
    `docker compose exec api-gateway node dist/tools/staff.js create-root <email> "<Họ tên>"`

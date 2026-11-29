@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-11-29 (mục đầu: thanh toán không còn chế độ thử, "Tôi đã chuyển khoản", trợ lý chỉ đọc to khi được bảo; tiếp theo: broker EMQX, API xưởng, Simulator đứng ngoài hệ thống). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-11-29 (mục đầu: thanh toán không còn chế độ thử, "Tôi đã chuyển khoản", trợ lý chỉ đọc to khi được bảo, Simulator nối thẳng qua mạng `smarthome-public`; tiếp theo: broker EMQX, API xưởng, Simulator đứng ngoài hệ thống). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -38,6 +38,17 @@ dùng bỏ ý gửi ảnh biên lai: mã đơn trong nội dung chuyển tiền 
   thanh tiêu đề "tự đọc câu trả lời" được nhớ (`LocalPreferences`).
 - Thử: điền tài khoản của chính mình vào `.env`, tạo đơn, bấm "Tôi đã chuyển khoản",
   xác nhận trên Console (`docs/architecture/payments.md`, mục Testing without spending).
+- **Simulator nối thẳng tới hệ thống trên cùng máy**: sau khi build lại, mọi thiết bị ảo báo
+  "connack timeout" (EMQX vẫn ổn: không log lỗi, mqtt-worker kết nối bình thường). Nguyên nhân:
+  nhóm công cụ đi tới hệ thống qua `host-gateway`, tức qua bộ chuyển tiếp ở tầng người dùng của
+  Docker Desktop (vpnkit), không chịu nổi hàng nghìn kết nối MQTT. Nay hệ thống tạo mạng
+  `smarthome-public` (chỉ `api-gateway`, `emqx`, `media-relay-service`), nhóm
+  `docker-compose.admin-console.yml` tham gia mạng đó (`external`), địa chỉ là tên dịch vụ, hoặc
+  `SMARTHOME_SYSTEM_HOST` khi hai máy (máy A tạo mạng rỗng một lần). Đăng nhập bị từ chối giờ
+  được thử lại chậm (80 s, 160 s, rồi 5 phút) thay vì bỏ hẳn; ô MQTT ở trang Hệ thống kiểm tra
+  bằng một lần đăng nhập thật (phải có câu trả lời của broker). Hai máy: mỗi kết nối MQTT đi qua
+  bộ chuyển tiếp `com.docker.backend` của Docker Desktop ở cả hai máy (ra ở máy A, vào ở máy B);
+  sức chịu của nó chưa đo: buổi test hai máy bắt đầu bằng tăng dần 2 000 → 5 000 → 10 000 thiết bị.
 
 ## Thay đổi ngày 2026-11-27: broker EMQX, API xưởng, Simulator đứng ngoài hệ thống
 
@@ -75,9 +86,10 @@ timeout: Mosquitto Dynamic Security ghi lại cả file JSON mỗi lần thêm t
   Xưởng không còn hiện email người mua (nhà máy không biết người mua).
 - **Docker: hai nhóm** — `docker-compose.yml` (hệ thống) và `docker-compose.admin-console.yml`
   (Admin Console + Simulator + MongoDB riêng của Simulator, như trước). Nhóm công cụ chỉ đi qua
-  cổng công khai 3000/1883/8090 của hệ thống nên chạy cùng máy (`host-gateway`) hoặc máy khác
-  (`SMARTHOME_SYSTEM_HOST` = IP máy hệ thống; người dùng định: máy A chạy Console, máy B chạy hệ
-  thống). Dữ liệu trong **named volume** (ổ đĩa ảo Docker Desktop đặt trên E:), không còn bind
+  cửa công khai của hệ thống (API Gateway, EMQX, media relay): cùng máy thì qua mạng Docker
+  `smarthome-public` (chỉ có ba dịch vụ đó, hệ thống tạo ra; từ 2026-11-29, thay cho `host-gateway`),
+  máy khác thì qua IP máy hệ thống (`SMARTHOME_SYSTEM_HOST`; người dùng định: máy A chạy Console,
+  máy B chạy hệ thống). Dữ liệu trong **named volume** (ổ đĩa ảo Docker Desktop đặt trên E:), không còn bind
   mount `E:\smarthome_data\…`; sao lưu `scripts/backup.ps1` → `E:\smarthome_data\backups`.
   Hướng dẫn hai máy: `docs/architecture/load-testing.md`.
 
@@ -157,7 +169,7 @@ MongoDB riêng `DeviceSimulatorDB`, kết nối API Gateway/MQTT và điều khi
 | `firmware/hazard-controller/` | Firmware tham chiếu ESP32 cho báo cháy/khí gas: MQ2, lửa, DHT11, còi, nút tắt âm | `README.md`, `src/`, `include/`, `test/` |
 | `emqx/` | Cấu hình broker EMQX (đăng nhập từ `mqtt_accounts`, ACL) | `emqx.conf`, `acl.conf`, `docs/architecture/mqtt-security.md` |
 | `docker-compose.yml` | Hệ thống chính: PostgreSQL, MongoDB, Redis, EMQX, initializer DB và services; dữ liệu trong named volume | Compose root |
-| `docker-compose.admin-console.yml` | Nhóm Docker riêng `admin-console`: Admin Console + Simulator backend + MongoDB của Simulator; gọi hệ thống qua cổng công khai, cùng máy hoặc máy khác (`SMARTHOME_SYSTEM_HOST`) | `docker compose -f docker-compose.admin-console.yml up -d --build` |
+| `docker-compose.admin-console.yml` | Nhóm Docker riêng `admin-console`: Admin Console + Simulator backend + MongoDB của Simulator; gọi hệ thống qua cửa công khai: cùng máy qua mạng `smarthome-public`, máy khác qua `SMARTHOME_SYSTEM_HOST` | `docker compose -f docker-compose.admin-console.yml up -d --build` |
 
 ## Ranh giới sở hữu dữ liệu
 

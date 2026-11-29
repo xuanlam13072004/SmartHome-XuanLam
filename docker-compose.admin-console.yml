@@ -5,13 +5,18 @@ name: admin-console
 # the Device Simulator, whose pages are the "Simulator" section of the Console
 # (device-simulator/README.md). The Simulator keeps its own MongoDB.
 #
-# This group talks to the system only through its public ports, like any
+# This group talks to the system only through its public doors, like any
 # outsider: the API Gateway on 3000 (the Console's /admin API, the Simulator's
-# public and factory API), MQTT on 1883 and camera media on 8090. So it runs
-# the same way on the system's computer or on another one:
-#   - same computer: leave SMARTHOME_SYSTEM_HOST empty;
-#   - the system on another computer: SMARTHOME_SYSTEM_HOST=<its IP address>
-#     in this computer's root .env (docs/architecture/load-testing.md, "Hai máy").
+# public and factory API), the MQTT broker on 1883 and the media relay on 8090
+# (virtual cameras stream to the address the API gives them, MEDIA_INGEST_URL).
+#   - Same computer (SMARTHOME_SYSTEM_HOST empty): through the system's network
+#     "smarthome-public" (docker-compose.yml), which carries only those three
+#     services, container to container. Start the system first: it creates the
+#     network.
+#   - The system on another computer: SMARTHOME_SYSTEM_HOST=<its IP address> in
+#     this computer's root .env, and once `docker network create smarthome-public`
+#     on this computer (the network then stays empty). Checklist:
+#     docs/architecture/load-testing.md, "One computer or two".
 #
 #   docker compose -f docker-compose.admin-console.yml up -d --build
 # This file sits at the repository root so Compose reads the root .env
@@ -19,32 +24,25 @@ name: admin-console
 # Simulator's settings and secrets are in device-simulator/.env.docker.
 # Data: Docker named volumes (Docker Desktop's disk image, on drive E:).
 
-x-system-hosts: &system-hosts
-  # The system's computer: this one (host-gateway) or SMARTHOME_SYSTEM_HOST (an IP address).
-  - "smarthome-system:${SMARTHOME_SYSTEM_HOST:-host-gateway}"
-  # Virtual cameras stream to the address the API gives them
-  # (MEDIA_INGEST_URL, ws://media-relay-service:8090 by default).
-  - "media-relay-service:${SMARTHOME_SYSTEM_HOST:-host-gateway}"
-
 services:
   admin-console:
     build:
       context: ./admin-console
     container_name: admin-console
     environment:
-      GATEWAY_URL: http://smarthome-system:3000
+      GATEWAY_URL: http://${SMARTHOME_SYSTEM_HOST:-api-gateway}:3000
       # Empty = the Console starts and says what to set (503 CONSOLE_NOT_CONFIGURED).
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}
       SIMULATOR_URL: http://simulator-backend:4001
       # The Simulator's ADMIN_TOKEN (device-simulator/.env.docker); empty = no Simulator section.
       SIMULATOR_TOKEN: ${SIMULATOR_ADMIN_TOKEN:-}
       COOKIE_SECURE: ${ADMIN_CONSOLE_COOKIE_SECURE:-false}
-    extra_hosts: *system-hosts
     ports:
       # 127.0.0.1: this computer only; ADMIN_CONSOLE_HOST=0.0.0.0 opens it to the LAN.
       - "${ADMIN_CONSOLE_HOST:-127.0.0.1}:4000:4000"
     networks:
       - console_net
+      - smarthome_public
     restart: unless-stopped
 
   # Creates virtual users and devices through the public API and the factory
@@ -59,13 +57,13 @@ services:
         required: false
     environment:
       MONGODB_URI: mongodb://simulator-mongodb:27017
-      # The system, as a phone or a device sees it.
-      API_GATEWAY_URL: http://smarthome-system:3000
-      MQTT_HOST: smarthome-system
+      # The system, as a phone or a device sees it: its services on the shared
+      # network, or its computer's address (SMARTHOME_SYSTEM_HOST).
+      API_GATEWAY_URL: http://${SMARTHOME_SYSTEM_HOST:-api-gateway}:3000
+      MQTT_HOST: ${SMARTHOME_SYSTEM_HOST:-emqx}
       MQTT_PORT: 1883
       # Virtual SD card of the virtual cameras (camera contract, section 9).
       SIMULATOR_MEDIA_ROOT: /var/lib/simulator-media
-    extra_hosts: *system-hosts
     volumes:
       - simulator_media:/var/lib/simulator-media
     ports:
@@ -77,6 +75,7 @@ services:
         hard: 131072
     networks:
       - console_net
+      - smarthome_public
     depends_on:
       simulator-mongodb:
         condition: service_healthy
@@ -104,6 +103,11 @@ services:
 networks:
   console_net:
     driver: bridge
+  # Created by the system (docker-compose.yml), or by hand on a computer
+  # without the system (see the top of this file).
+  smarthome_public:
+    name: smarthome-public
+    external: true
 
 volumes:
   simulator_mongodb_data:

@@ -11,8 +11,10 @@ import { env } from '../config/env';
  *
  * A device that cannot connect (timeout, broker busy or restarting) is tried
  * again later with a growing, jittered delay; it does not fail its user or
- * its run. A login the broker refuses is not retried: the account is gone
- * (retired) or the password is wrong, and retrying would only add load.
+ * its run. A login the broker refuses is reported and tried again slowly
+ * (a minute and more apart): EMQX gives the same answer to a retired device
+ * and to every device while it cannot read its login table (PostgreSQL still
+ * starting), so giving up would leave a whole run off after a restart.
  */
 
 export interface ConnectTarget {
@@ -29,10 +31,15 @@ export interface ConnectSchedulerStats {
     retrying: number;
     connected_total: number;
     failed_attempts_total: number;
+    /** Refusals since the start (each slow retry that is refused again counts). */
     refused_total: number;
+    /** Devices whose last attempt was refused, waiting for their next try. */
+    refused_devices: number;
 }
 
 const BASE_RETRY_MS = 5_000;
+/** A refusal waits at least this attempt's delay (5 s × 2^4 = 80 s, then up to 5 min). */
+const REFUSED_FIRST_ATTEMPT = 5;
 const MAX_RETRY_MS = 5 * 60_000;
 
 /** CONNACK "bad user name or password" / "not authorized" (MQTT 3.1.1 and 5). */
@@ -66,6 +73,7 @@ export class ConnectScheduler {
     private connectedTotal = 0;
     private failedAttempts = 0;
     private refused = 0;
+    private readonly refusedDevices = new Set<string>();
     private refusedListener: ((mac: string, error: unknown) => void) | null = null;
 
     constructor(
@@ -76,15 +84,23 @@ export class ConnectScheduler {
         this.tokens = perSecond;
     }
 
-    /** Told about a device whose login the broker refused (the runtime manager marks it). */
+    /** Told about every refusal (the runtime manager marks the device and reports the first one). */
     setRefusedListener(listener: ((mac: string, error: unknown) => void) | null): void {
         this.refusedListener = listener;
     }
 
-    /** Queues a device; a device already queued, connecting or waiting to retry is not added twice. */
-    submit(target: ConnectTarget): void {
+    /**
+     * Queues a device; a device already queued, connecting or waiting to retry
+     * is not added twice. [afterRefusal]: the broker just refused a device that
+     * was connected, so its next try waits like any refusal.
+     */
+    submit(target: ConnectTarget, { afterRefusal = false }: { afterRefusal?: boolean } = {}): void {
         if (this.stopped || this.pending.has(target.mac)) return;
         this.pending.add(target.mac);
+        if (afterRefusal) {
+            this.retryLater(target, REFUSED_FIRST_ATTEMPT);
+            return;
+        }
         this.queue.push({ target, attempt: 1 });
         this.schedulePump(0);
     }
@@ -95,6 +111,7 @@ export class ConnectScheduler {
         if (timer) clearTimeout(timer);
         this.retryTimers.delete(mac);
         this.pending.delete(mac);
+        this.refusedDevices.delete(mac);
         const index = this.queue.findIndex(entry => entry.target.mac === mac);
         if (index >= 0) this.queue.splice(index, 1);
     }
@@ -107,6 +124,7 @@ export class ConnectScheduler {
             connected_total: this.connectedTotal,
             failed_attempts_total: this.failedAttempts,
             refused_total: this.refused,
+            refused_devices: this.refusedDevices.size,
         };
     }
 
@@ -118,6 +136,7 @@ export class ConnectScheduler {
         this.retryTimers.clear();
         this.queue.length = 0;
         this.pending.clear();
+        this.refusedDevices.clear();
     }
 
     private schedulePump(delayMs: number): void {
@@ -160,34 +179,44 @@ export class ConnectScheduler {
             await target.connect();
             this.connectedTotal += 1;
             this.pending.delete(target.mac);
+            this.refusedDevices.delete(target.mac);
         } catch (error) {
-            if (isLoginRefused(error)) {
+            const refused = isLoginRefused(error);
+            if (refused) {
                 this.refused += 1;
-                this.pending.delete(target.mac);
-                this.logger.warn({ mac: target.mac, err: error }, 'Broker refused the virtual device login; not retrying');
+                this.refusedDevices.add(target.mac);
                 this.refusedListener?.(target.mac, error);
-            } else if (!target.wantsConnection() || this.stopped) {
-                this.pending.delete(target.mac);
             } else {
                 this.failedAttempts += 1;
-                const delay = retryDelayMs(entry.attempt);
+            }
+            if (!target.wantsConnection() || this.stopped) {
+                this.pending.delete(target.mac);
+                this.refusedDevices.delete(target.mac);
+            } else {
+                const attempt = refused ? Math.max(entry.attempt, REFUSED_FIRST_ATTEMPT) : entry.attempt;
                 if (entry.attempt === 1 || entry.attempt % 5 === 0) {
-                    this.logger.warn({ mac: target.mac, attempt: entry.attempt, retryInMs: delay, err: error },
-                        'Virtual device could not connect; retrying later');
+                    this.logger.warn({ mac: target.mac, attempt: entry.attempt, err: error },
+                        refused ? 'Broker refused the virtual device login; trying again later'
+                            : 'Virtual device could not connect; retrying later');
                 }
-                const timer = setTimeout(() => {
-                    this.retryTimers.delete(target.mac);
-                    if (this.stopped || !this.pending.has(target.mac)) return;
-                    this.queue.push({ target, attempt: entry.attempt + 1 });
-                    this.schedulePump(0);
-                }, delay);
-                timer.unref?.();
-                this.retryTimers.set(target.mac, timer);
+                this.retryLater(target, attempt);
             }
         } finally {
             this.connecting -= 1;
             if (this.queue.length > 0) this.schedulePump(0);
         }
+    }
+
+    /** Queues [target] again after the jittered delay of [attempt] (the device stays pending meanwhile). */
+    private retryLater(target: ConnectTarget, attempt: number): void {
+        const timer = setTimeout(() => {
+            this.retryTimers.delete(target.mac);
+            if (this.stopped || !this.pending.has(target.mac)) return;
+            this.queue.push({ target, attempt: attempt + 1 });
+            this.schedulePump(0);
+        }, retryDelayMs(attempt));
+        timer.unref?.();
+        this.retryTimers.set(target.mac, timer);
     }
 }
 

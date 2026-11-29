@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import net from 'node:net';
 import mqtt from 'mqtt';
 import { env } from '../../config/env';
@@ -48,4 +49,42 @@ export const probeMqtt = (timeoutMs = 5000): Promise<void> => new Promise((resol
     socket.setTimeout(timeoutMs, () => done(new Error(`MQTT broker ${env.MQTT_HOST}:${env.MQTT_PORT} did not answer`)));
     socket.once('connect', () => done());
     socket.once('error', (error) => done(error));
+});
+
+/**
+ * Whether the broker answers a login, not only its port. A throwaway account
+ * is refused, as it should be: any CONNACK proves that the path to the broker
+ * and the broker's own check of logins (EMQX → PostgreSQL) work. A port that
+ * accepts the connection and never answers is what a broken path looks like
+ * (a TCP check alone passes there, devices then time out by thousands).
+ */
+export const probeMqttLogin = (timeoutMs = 5000): Promise<void> => new Promise((resolve, reject) => {
+    const where = `${env.MQTT_HOST}:${env.MQTT_PORT}`;
+    const client = mqtt.connect(brokerUrl(), {
+        clientId: `simulator-probe-${crypto.randomBytes(4).toString('hex')}`,
+        username: 'simulator-probe',
+        password: crypto.randomBytes(16).toString('hex'),
+        reconnectPeriod: 0,
+        connectTimeout: timeoutMs,
+    });
+    let settled = false;
+    const done = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        client.end(true);
+        if (error) reject(error);
+        else resolve();
+    };
+    const timer = setTimeout(
+        () => done(new Error(`MQTT broker ${where} accepted the connection but did not answer a login within ${timeoutMs / 1000} s`)),
+        timeoutMs + 500,
+    );
+    client.once('connect', () => done());
+    // A CONNACK refusal carries its numeric code; network errors carry a string one (ECONNREFUSED…).
+    client.once('error', (error) => done(
+        typeof (error as { code?: unknown }).code === 'number' ? undefined
+            : new Error(`MQTT broker ${where} did not answer a login: ${error.message}`),
+    ));
+    client.once('close', () => done(new Error(`MQTT broker ${where} closed the connection without answering the login`)));
 });

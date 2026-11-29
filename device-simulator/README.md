@@ -72,7 +72,8 @@ to the root and to staff with the `simulator.view` permission (reading) or
   password on request), devices and actions stay visible beside the list.
 - **Xưởng sản xuất**: manufacture blank devices with QR labels (see below).
 - **Hệ thống Simulator**: dependency checks (API Gateway, factory API key,
-  MongoDB, MQTT port, catalog) and the operations log.
+  MongoDB, MQTT — a login with a throwaway account must get the broker's
+  answer, an open port is not enough —, catalog) and the operations log.
 
 Automatic runs expire after 24 hours; kept runs ("Giữ dữ liệu") remain until
 explicit cleanup: "Dọn dữ liệu" removes everything the run created, kept or not
@@ -100,8 +101,9 @@ about a third of one CPU core; one MQTT connection costs ~30 KB of memory):
   `MQTT_CONNECTS_PER_SECOND` (50) a second, `MQTT_CONNECT_CONCURRENCY` (200)
   waiting for their CONNACK at once; a device that cannot connect is retried
   later (5 s … 5 min, jittered) without failing its user; a refused login is
-  reported, not retried. Reconnects after a broker restart are spread over
-  5–30 s.
+  reported once and tried again slowly (80 s, 160 s, then every 5 minutes):
+  the broker also refuses every login while it cannot read its login table.
+  Reconnects after a broker restart are spread over 5–30 s.
 - After a restart, ownership is checked with the factory API (one call per 500
   devices) and the connections are queued.
 

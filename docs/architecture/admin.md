@@ -23,8 +23,10 @@ Browser ──cookie sh_console──▶ Admin Console (admin-console/, port 400
 The Console and the Simulator backend run as their own Docker group,
 `admin-console` (`docker-compose.admin-console.yml` at the repository root),
 apart from the smart home system (`docker-compose.yml`). The group reaches the
-system only through its published ports, like any outsider, so it runs on the
-system's computer or on another one (`SMARTHOME_SYSTEM_HOST`,
+system only through its public doors (API Gateway, MQTT broker, media relay),
+like any outsider: on the same computer over the Docker network
+`smarthome-public` that carries only those three services, on another
+computer through the system computer's address (`SMARTHOME_SYSTEM_HOST`,
 docs/architecture/load-testing.md, "One computer or two").
 
 - **Console backend** (`admin-console/backend`, Fastify): signs staff in,

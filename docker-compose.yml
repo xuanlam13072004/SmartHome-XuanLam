@@ -9,6 +9,16 @@
 networks:
   smarthome_net:
     driver: bridge
+  # The system's public doors, and only them: the API Gateway (3000), the MQTT
+  # broker (1883) and the media relay (8090). The company's tools on this
+  # computer (docker-compose.admin-console.yml: Admin Console + Simulator) join
+  # it by its fixed name and reach those services container to container. Going
+  # out through Windows and back in (host.docker.internal / host-gateway) would
+  # pass every virtual device's MQTT socket through Docker Desktop's user-level
+  # port forwarding, which is not built for thousands of connections.
+  smarthome_public:
+    name: smarthome-public
+    driver: bridge
   # Camera video leaves the house only through the tunnel's private network
   # route (Cloudflare WARP). This small network gives the media relay the fixed
   # address of that route, 10.250.0.2 (cloudflared/config.yml).
@@ -103,6 +113,7 @@ services:
         hard: 262144
     networks:
       - smarthome_net
+      - smarthome_public
     depends_on:
       # The login table and the emqx_auth role exist before the first login.
       db-initialize:
@@ -204,6 +215,7 @@ services:
       - "${PUBLISH_HOST:-127.0.0.1}:3000:3000"
     networks:
       - smarthome_net
+      - smarthome_public
     depends_on:
       postgres:
         condition: service_healthy
@@ -250,6 +262,7 @@ services:
       - "${PUBLISH_HOST:-127.0.0.1}:8090:8090"
     networks:
       smarthome_net:
+      smarthome_public:
       media_net:
         ipv4_address: 10.250.0.2
     depends_on:

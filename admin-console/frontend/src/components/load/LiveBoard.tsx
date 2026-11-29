@@ -69,14 +69,14 @@ export function LiveBoard({
         <Metric
           label="Đang mở kết nối"
           value={formatNumber(opening)}
-          note={opening === 0 && connects.refused_total === 0
+          note={opening === 0 && connects.refused_devices === 0
             ? `Mở tối đa ${formatNumber(overview.limits.mqtt_connects_per_second)} kết nối/giây`
             : [
               connects.queued ? `${formatNumber(connects.queued)} chờ lượt` : '',
               connects.retrying ? `${formatNumber(connects.retrying)} chờ thử lại` : '',
-              connects.refused_total ? `${formatNumber(connects.refused_total)} bị từ chối đăng nhập` : '',
+              connects.refused_devices ? `${formatNumber(connects.refused_devices)} bị từ chối đăng nhập, sẽ thử lại` : '',
             ].filter(Boolean).join(' · ') || `${formatNumber(connects.connecting)} đang chờ CONNACK`}
-          tone={connects.refused_total > 0 ? 'error' : undefined}
+          tone={connects.refused_devices > 0 ? 'error' : undefined}
         />
         <Metric
           label="Telemetry"
