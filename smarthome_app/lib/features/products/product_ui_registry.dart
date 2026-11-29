@@ -7,11 +7,13 @@ import 'product_ui_profile.dart';
 import 'widgets/entrance_product_page.dart';
 import 'widgets/hazard_product_page.dart';
 import 'widgets/irrigation_product_page.dart';
+import 'widgets/product_card.dart';
 import 'widgets/product_detail_views.dart';
 import 'widgets/product_mini_cards.dart';
 import 'widgets/roof_product_page.dart';
 
-/// Single dispatch point for Product-specific compositions.
+/// Single dispatch point for Product-specific compositions: the card on
+/// Tổng quan and in a room ([cardDataOf] → [ProductCard]) and the page.
 /// Capability widgets remain catalog-driven and reusable inside each view.
 class ProductUiRegistry {
   const ProductUiRegistry();
@@ -22,35 +24,27 @@ class ProductUiRegistry {
     required VoidCallback onTap,
     required ProductCapabilityChanged onCapabilityChanged,
   }) {
-    final profile = _supportedProfile(device);
-    return switch (profile) {
-      ProductUiProfile.entranceController => EntranceProductMiniCard(
-          device: device,
-          onTap: onTap,
-        ),
-      ProductUiProfile.roofController => RoofProductMiniCard(
-          device: device,
-          onTap: onTap,
-        ),
-      ProductUiProfile.hazardMonitor => HazardProductMiniCard(
-          device: device,
-          onTap: onTap,
-        ),
-      ProductUiProfile.irrigationManager => IrrigationProductMiniCard(
-          device: device,
-          onTap: onTap,
-        ),
-      ProductUiProfile.securityCamera => SecurityCameraMiniCard(
-          device: device,
-          onTap: onTap,
-        ),
-      _ => GenericProductMiniCard(
-          device: device,
-          onTap: onTap,
-          onCapabilityChanged: onCapabilityChanged,
-        ),
-    };
+    final data = cardDataOf(device);
+    if (data == null) {
+      return GenericProductMiniCard(
+        device: device,
+        onTap: onTap,
+        onCapabilityChanged: onCapabilityChanged,
+      );
+    }
+    return ProductCard(device: device, data: data, onTap: onTap);
   }
+
+  /// What the card of [device] shows, read from its capabilities; null for a
+  /// device shown with the generic card. Tổng quan also sums up the tones.
+  ProductCardData? cardDataOf(DeviceModel device) => switch (_supportedProfile(device)) {
+        ProductUiProfile.entranceController => entranceCardData(device),
+        ProductUiProfile.roofController => roofCardData(device),
+        ProductUiProfile.hazardMonitor => hazardCardData(device),
+        ProductUiProfile.irrigationManager => irrigationCardData(device),
+        ProductUiProfile.securityCamera => cameraCardData(device),
+        _ => null,
+      };
 
   /// [activitySection] is the device history, built by the caller (owner
   /// only); pages place it last.

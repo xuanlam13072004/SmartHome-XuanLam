@@ -7,10 +7,11 @@ extension SecurityCameraState on DeviceModel {
   dynamic cameraValue(String propertyId) =>
       capabilityMatching(ids: [propertyId])?.value;
 
+  /// The state on the camera's card, short enough for a small phone.
   String get cameraStateLabel => switch ('${cameraValue('camera_state')}') {
         'idle' => 'Sẵn sàng',
-        'streaming' => 'Đang phát trực tiếp',
-        'unavailable' => 'Chưa có nguồn hình',
+        'streaming' => 'Trực tiếp',
+        'unavailable' => 'Mất hình',
         'offline' => 'Ngoại tuyến',
         'fault' => 'Lỗi camera',
         _ => 'Chưa rõ',
@@ -36,6 +37,17 @@ extension SecurityCameraState on DeviceModel {
     final total = (cameraValue('storage_total_bytes') as num?)?.toInt();
     if (used == null || total == null || total <= 0) return 'Chưa có dữ liệu';
     return '${formatBytes(used)} / ${formatBytes(total)}';
+  }
+
+  /// "4.2/32 GB": the storage on the camera's card.
+  String get storageShort {
+    final used = (cameraValue('storage_used_bytes') as num?)?.toInt();
+    final total = (cameraValue('storage_total_bytes') as num?)?.toInt();
+    if (used == null || total == null || total <= 0) return 'Bộ nhớ —';
+    const gb = 1024 * 1024 * 1024;
+    if (total < gb) return '${formatBytes(used)}/${formatBytes(total)}';
+    final usedGb = used / gb;
+    return '${usedGb < 10 ? usedGb.toStringAsFixed(1) : '${usedGb.round()}'}/${(total / gb).round()} GB';
   }
 
   DeviceResourceDefinition? cameraResource(String resourceId) {

@@ -14,7 +14,7 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
 
-## Thay đổi ngày 2026-11-29: thanh toán như thật, đọc to theo lựa chọn, thanh menu dáng núi Phú Sĩ
+## Thay đổi ngày 2026-11-29: thanh toán như thật, đọc to theo lựa chọn, thanh menu dáng núi Phú Sĩ, Tổng quan mới
 
 Người dùng muốn app "như thật": QR thật trong chat, không có nút giả lập; chưa
 dùng SePay thì khách báo đã chuyển và kế toán xác nhận trên Admin Console (người
@@ -56,6 +56,30 @@ dùng bỏ ý gửi ảnh biên lai: mã đơn trong nội dung chuyển tiền 
   `raisedStrong`, chỉ nhận chạm bên trong hình; chế độ tối thanh sáng hơn nền một bậc). Bỏ nút ✨ ở
   Tổng quan và mục "Trợ lý nhà" ở Cá nhân. Thanh cao hơn khoảng 20 px: màn hình dùng `PageScaffold`
   tự chừa chỗ (SafeArea), Tổng quan chừa theo `MediaQuery.paddingOf(context).bottom`.
+- **Tổng quan mới** (người dùng chọn bố cục B trong bản phác): lời chào và chip kết nối (chỉ hiện khi
+  chưa nối được: "Đang kết nối…", "Mất kết nối"); **thẻ nhà**
+  (`features/dashboard/widgets/home_hero_card.dart`) mang màu trời theo giờ (sáng, chiều, hoàng hôn,
+  đêm) hoặc mưa, với nhiệt độ, dự báo hôm nay, câu tóm tắt nhà (`HomeSummary`: báo động, cần chú ý,
+  mất kết nối hoặc "Mọi thứ đều ổn"), số thiết bị trực tuyến và số Hub; trời sáng chữ xanh đậm, trời
+  tối hoặc mưa chữ trắng; chạm mở trang vị trí nhà. Bỏ `WeatherCard` (một dòng thời tiết), thẻ đếm
+  thiết bị và nút "+" nổi: nút "+ Thêm" nằm cạnh tiêu đề "Thiết bị". Thẻ lần lượt hiện lên khi mở
+  trang hoặc đổi chip phòng (thẻ dựng sau, lúc cuộn, thì hiện ngay; tắt khi hệ thống yêu cầu giảm
+  chuyển động).
+- **Thẻ thiết bị "Màu riêng từng loại"** (hướng 3 "có hồn"): mỗi loại Product một màu và một cảnh nhỏ
+  vẽ từ trạng thái (`products/widgets/product_scenes.dart`: cửa và ổ khóa, mái che dưới nắng/mưa,
+  nồi trên bếp hoặc ngọn lửa, vườn và mực nước bể, sân trước camera), chỉ chuyển động khi thiết bị
+  đang làm việc. Đỏ dành cho báo động (vòng sáng nhịp chậm), xám cho ngoại tuyến, chữ trạng thái màu
+  hổ phách khi cần chú ý. Product đọc capability thành `ProductCardData` (trạng thái, mức
+  `ProductTone`, cảnh, 2 thông tin ngắn) trong `product_mini_cards.dart` và camera, `ProductCard` vẽ;
+  thẻ nhà cộng các mức ("cần chú ý" gồm cả cửa chưa khóa, camera lỗi; luôn bao trọn những gì trang
+  Phòng tính là cảnh báo). Thẻ đọc thuộc tính theo đúng cặp capability–thuộc tính như trang Product
+  (`productProperty`; trước đây so khớp lỏng nên thẻ Tưới cây có thể lấy nhầm mức nước làm trạng thái
+  bể, bể cạn không được báo). Thẻ chung `DeviceCard` cùng kiểu (nhận sẵn thông tin đã kèm đơn vị,
+  trước đây hiện "30celsius"). Khung chung `core/widgets/cards/color_card.dart`. Thẻ không còn biểu tượng
+  Hub/Node. Chữ trạng thái đủ ngắn cho máy 360 dp; thông tin thứ hai chỉ hiện khi vừa một hàng. Kiến
+  trúc capability không đổi. Chế độ tối: màu thẻ và màu trời đậm hơn một bậc, nền Tổng quan tông tối.
+  Phông tiêu đề đổi Outfit → Be Vietnam Pro (Outfit thiếu ử, ổ, ợ, ư, ơ, ạ, ệ…, máy lấy các chữ đó từ
+  phông khác nên lệch nét).
 
 ## Thay đổi ngày 2026-11-27: broker EMQX, API xưởng, Simulator đứng ngoài hệ thống
 

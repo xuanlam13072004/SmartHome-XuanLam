@@ -6,11 +6,12 @@ The weather at the account's home, from Open-Meteo.com, for three things:
   tới không mưa", "17:00 đóng mái nếu 6 giờ tới có mưa");
 - the assistant, which answers "chiều nay có mưa không?" from the forecast and
   can draft such automations;
-- one line on "Tổng quan" and a forecast on the home location page.
+- the home card on "Tổng quan" and a forecast on the home location page.
 
 Code: `api-gateway/src/modules/weather/` (provinces and areas, forecast rules,
 service, routes), `src/workers/weatherRefresher.ts`, the assistant's
-`assistant/weatherLookup.ts`; app `smarthome_app/lib/features/weather/`;
+`assistant/weatherLookup.ts`; app `smarthome_app/lib/features/weather/` and
+the home card `features/dashboard/widgets/home_hero_card.dart`;
 Admin Console page "Thời tiết giả lập".
 
 ## Decisions (with the user)
@@ -263,7 +264,10 @@ minute; the Console's "Thời tiết giả lập" page then shows 63/63 areas.
   filtered by today's or old names; a merged province then lists its areas),
   "Xóa", the rain rule and the attribution, which opens open-meteo.com
   (`url_launcher`).
-- Tổng quan: one line with the weather, or an invitation to set the home.
+- Tổng quan: the home card, in the colours of the sky at that hour (morning,
+  afternoon, dusk, night) or of rain, with the temperature, the sky, today's
+  range and the rain outlook, or an invitation to set the home; it opens the
+  location page. Without weather on the server it shows the home alone.
 - Automation editor: "Thời tiết" first in the condition picker; without a
   home, a row that opens the location page.
 

@@ -126,8 +126,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 801));
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Đảm bảo dashboard hiện lên đầu tiên
-    expect(find.text('SmartHome'), findsWidgets);
+    // Đảm bảo Tổng quan hiện lên đầu tiên (tiêu đề "Thiết bị" luôn có, kể cả
+    // khi danh sách thiết bị còn đang tải).
+    expect(find.text('Thiết bị'), findsOneWidget);
 
     // Đảm bảo có thanh menu (NeuBottomBar): 4 tab và nút Trợ lý ở giữa
     expect(find.text('Tổng quan'), findsOneWidget);

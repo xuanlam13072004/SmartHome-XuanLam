@@ -139,25 +139,37 @@ class _DebugScreenState extends State<DebugScreen> {
           ),
           const SizedBox(height: AppSpacing.md),
           const SectionTitle(title: '4. Cards'),
-          DeviceCard(
-            title: 'Đèn trần phòng khách',
-            subtitle: 'Đang hoạt động',
-            icon: Icons.lightbulb,
-            status: DeviceStatus.online,
-            iconColor: context.neu.categoryLight,
-            actionWidget: NeuToggle(
-              value: true,
-              onChanged: (_) {},
-              width: 50,
-              height: 28,
-            ),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          const DeviceCard(
-            title: 'Điều hòa phòng ngủ',
-            subtitle: 'Mất kết nối',
-            icon: Icons.ac_unit,
-            status: DeviceStatus.offline,
+          // Device cards take their size from the grid cell (171 x 230).
+          Wrap(
+            spacing: AppSpacing.md,
+            runSpacing: AppSpacing.md,
+            children: [
+              SizedBox(
+                width: 171,
+                height: 230,
+                child: DeviceCard(
+                  title: 'Đèn trần phòng khách',
+                  icon: Icons.lightbulb,
+                  status: DeviceStatus.online,
+                  isPrimaryOn: true,
+                  actionWidget: NeuToggle(
+                    value: true,
+                    onChanged: (_) {},
+                    width: 50,
+                    height: 28,
+                  ),
+                ),
+              ),
+              const SizedBox(
+                width: 171,
+                height: 230,
+                child: DeviceCard(
+                  title: 'Điều hòa phòng ngủ',
+                  icon: Icons.ac_unit,
+                  status: DeviceStatus.offline,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: AppSpacing.md),
           const SectionTitle(title: '5. Layouts (EmptyState)'),

@@ -1,7 +1,8 @@
 // lib/core/tokens/app_typography.dart
 //
-// Typography system: Outfit (display/headline) + Inter (body/label).
-// Hallmark Redesign: 2-font discipline — Outfit cho headings, Inter cho body.
+// Typography system: Be Vietnam Pro (display/headline/title) + Inter (body/label).
+// 2 phông: Be Vietnam Pro cho tiêu đề (đủ chữ tiếng Việt: Outfit trước đây thiếu ử, ổ, ợ, ư, ơ, ạ, ệ…
+// nên máy lấy các chữ đó từ phông khác, lệch nét), Inter cho nội dung.
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -15,7 +16,7 @@ abstract final class AppTypography {
     height: 1,
   );
 
-  /// Tạo TextTheme đầy đủ M3 với font pairing: Outfit + Inter.
+  /// Tạo TextTheme đầy đủ M3 với font pairing: Be Vietnam Pro + Inter.
   /// [colorScheme] để set màu mặc định cho text.
   static TextTheme buildTextTheme(ColorScheme colorScheme) {
     final interBase = GoogleFonts.interTextTheme(
@@ -23,58 +24,58 @@ abstract final class AppTypography {
     );
 
     return interBase.copyWith(
-      // ── Display (Outfit — large, expressive) ──────────────────────────────
-      displayLarge: GoogleFonts.outfit(
+      // ── Display (Be Vietnam Pro — large, expressive) ───────────────────────
+      displayLarge: GoogleFonts.beVietnamPro(
         fontSize: 57,
         fontWeight: FontWeight.w300,
         letterSpacing: -0.5,
         color: colorScheme.onSurface,
       ),
-      displayMedium: GoogleFonts.outfit(
+      displayMedium: GoogleFonts.beVietnamPro(
         fontSize: 45,
         fontWeight: FontWeight.w300,
         letterSpacing: -0.25,
         color: colorScheme.onSurface,
       ),
-      displaySmall: GoogleFonts.outfit(
+      displaySmall: GoogleFonts.beVietnamPro(
         fontSize: 36,
         fontWeight: FontWeight.w400,
         color: colorScheme.onSurface,
       ),
 
-      // ── Headline (Outfit — section titles, prominent) ─────────────────────
-      headlineLarge: GoogleFonts.outfit(
+      // ── Headline (Be Vietnam Pro — section titles, prominent) ──────────────
+      headlineLarge: GoogleFonts.beVietnamPro(
         fontSize: 32,
         fontWeight: FontWeight.w600,
         letterSpacing: -0.3,
         color: colorScheme.onSurface,
       ),
-      headlineMedium: GoogleFonts.outfit(
+      headlineMedium: GoogleFonts.beVietnamPro(
         fontSize: 28,
         fontWeight: FontWeight.w600,
         letterSpacing: -0.2,
         color: colorScheme.onSurface,
       ),
-      headlineSmall: GoogleFonts.outfit(
+      headlineSmall: GoogleFonts.beVietnamPro(
         fontSize: 24,
         fontWeight: FontWeight.w600,
         color: colorScheme.onSurface,
       ),
 
-      // ── Title (Outfit — card titles, nav items) ───────────────────────────
-      titleLarge: GoogleFonts.outfit(
+      // ── Title (Be Vietnam Pro — card titles, nav items) ────────────────────
+      titleLarge: GoogleFonts.beVietnamPro(
         fontSize: 22,
         fontWeight: FontWeight.w600,
         letterSpacing: 0,
         color: colorScheme.onSurface,
       ),
-      titleMedium: GoogleFonts.outfit(
+      titleMedium: GoogleFonts.beVietnamPro(
         fontSize: 16,
         fontWeight: FontWeight.w600,
         letterSpacing: 0.1,
         color: colorScheme.onSurface,
       ),
-      titleSmall: GoogleFonts.outfit(
+      titleSmall: GoogleFonts.beVietnamPro(
         fontSize: 14,
         fontWeight: FontWeight.w600,
         letterSpacing: 0.1,
