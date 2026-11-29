@@ -129,9 +129,10 @@ void main() {
     // Đảm bảo dashboard hiện lên đầu tiên
     expect(find.text('SmartHome'), findsWidgets);
 
-    // Đảm bảo có BottomNavigationBar (NeuBottomBar item)
+    // Đảm bảo có thanh menu (NeuBottomBar): 4 tab và nút Trợ lý ở giữa
     expect(find.text('Tổng quan'), findsOneWidget);
     expect(find.text('Phòng'), findsOneWidget);
+    expect(find.text('Trợ lý'), findsOneWidget);
     expect(find.text('Kịch bản'), findsOneWidget);
     expect(find.text('Cá nhân'), findsOneWidget);
   });

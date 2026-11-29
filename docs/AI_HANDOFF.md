@@ -14,7 +14,7 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
 
-## Thay đổi ngày 2026-11-29: thanh toán như thật, đọc to theo lựa chọn
+## Thay đổi ngày 2026-11-29: thanh toán như thật, đọc to theo lựa chọn, thanh menu dáng núi Phú Sĩ
 
 Người dùng muốn app "như thật": QR thật trong chat, không có nút giả lập; chưa
 dùng SePay thì khách báo đã chuyển và kế toán xác nhận trên Admin Console (người
@@ -49,6 +49,13 @@ dùng bỏ ý gửi ảnh biên lai: mã đơn trong nội dung chuyển tiền 
   bằng một lần đăng nhập thật (phải có câu trả lời của broker). Hai máy: mỗi kết nối MQTT đi qua
   bộ chuyển tiếp `com.docker.backend` của Docker Desktop ở cả hai máy (ra ở máy A, vào ở máy B);
   sức chịu của nó chưa đo: buổi test hai máy bắt đầu bằng tăng dần 2 000 → 5 000 → 10 000 thiết bị.
+- **Thanh menu mới** (người dùng muốn giao diện bớt "cứng nhắc, vô hồn"; đây là bước đầu, chọn
+  hướng "Tối giản" từ bản phác): giữa thanh, mép trên nhô lên dáng núi Phú Sĩ, trên đỉnh là nút
+  **Trợ lý** tròn màu teal phát sáng nhẹ, mở trợ lý toàn màn hình
+  (`core/navigation/widgets/neu_bottom_bar.dart`: `CustomPainter` vẽ thanh, bóng theo token
+  `raisedStrong`, chỉ nhận chạm bên trong hình; chế độ tối thanh sáng hơn nền một bậc). Bỏ nút ✨ ở
+  Tổng quan và mục "Trợ lý nhà" ở Cá nhân. Thanh cao hơn khoảng 20 px: màn hình dùng `PageScaffold`
+  tự chừa chỗ (SafeArea), Tổng quan chừa theo `MediaQuery.paddingOf(context).bottom`.
 
 ## Thay đổi ngày 2026-11-27: broker EMQX, API xưởng, Simulator đứng ngoài hệ thống
 

@@ -105,12 +105,6 @@ class ProfileScreen extends ConsumerWidget {
               title: 'Trợ lý',
               children: [
                 ProfileTile(
-                  icon: LucideIcons.sparkles,
-                  title: 'Trợ lý nhà',
-                  subtitle: 'Hỏi đáp và điều khiển thiết bị bằng lời nói hoặc tin nhắn',
-                  onTap: () => context.push(AppRoutes.assistant),
-                ),
-                ProfileTile(
                   icon: LucideIcons.crown,
                   title: 'Gói dịch vụ',
                   subtitle: 'Hạn mức trợ lý mỗi tháng',

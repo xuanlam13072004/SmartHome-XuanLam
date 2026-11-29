@@ -5,11 +5,13 @@ import 'package:lucide_icons/lucide_icons.dart';
 
 import '../../features/notifications/providers/notification_providers.dart';
 import '../../features/profile/widgets/account_event_listener.dart';
+import 'app_routes.dart';
 import 'widgets/neu_bottom_bar.dart';
 import 'widgets/neu_bottom_item.dart';
 
 /// Khung giao diện chính (App Shell).
 /// Quản lý Bottom Navigation và cung cấp Scaffold tổng cho toàn bộ các tab.
+/// Nút Trợ lý nhô lên giữa thanh menu (dáng núi Phú Sĩ) mở trợ lý toàn màn hình.
 class AppShell extends ConsumerWidget {
   const AppShell({
     super.key,
@@ -64,6 +66,9 @@ class AppShell extends ConsumerWidget {
             onTap: () => _onItemTapped(3),
           ),
         ],
+        centerIcon: LucideIcons.sparkles,
+        centerLabel: 'Trợ lý',
+        onCenterTap: () => context.push(AppRoutes.assistant),
       ),
     );
   }

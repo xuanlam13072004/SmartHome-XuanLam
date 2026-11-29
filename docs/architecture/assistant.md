@@ -316,9 +316,11 @@ free-tier request limits; `--only 1,5` reruns some.
 
 ## App
 
-Dashboard → ✨ or Cá nhân → Trợ lý nhà: a chat to type in, mic button (tap
-to talk, tap to send, 10 s max, checked on the phone first), confirm/password
-buttons on pending commands, choices as chips, allowance bar. Replies are
+The **Trợ lý** button in the middle of the tab bar (raised on a Mount Fuji
+shaped rise, `core/navigation/widgets/neu_bottom_bar.dart`) opens it full
+screen: a chat to type in, mic button (tap to talk, tap to send, 10 s max,
+checked on the phone first), confirm/password buttons on pending commands,
+choices as chips, allowance bar. Replies are
 read aloud (`flutter_tts`, vi-VN) only when the user asks: the speaker on an
 assistant message reads that one (tap again to stop), the switch in the app
 bar reads every new reply; it is off by default and remembered on the phone

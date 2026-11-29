@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../../core/core.dart';
-import '../../../core/navigation/app_routes.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/widgets/widgets.dart';
 import '../providers/devices_provider.dart';
@@ -67,13 +66,6 @@ class DashboardScreen extends ConsumerWidget {
               pinned: true,
               backgroundColor: Colors.transparent,
               elevation: 0,
-              actions: [
-                IconButton(
-                  tooltip: 'Trợ lý',
-                  icon: const Icon(LucideIcons.sparkles),
-                  onPressed: () => context.push(AppRoutes.assistant),
-                ),
-              ],
               flexibleSpace: FlexibleSpaceBar(
                 titlePadding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.md,
@@ -323,8 +315,12 @@ class DashboardScreen extends ConsumerWidget {
               },
             ),
 
-            const SliverToBoxAdapter(
-              child: SizedBox(height: 100),
+            // Lets the last cards scroll clear of the floating tab bar: in the
+            // tabs the bottom padding is the bar's height (Scaffold.extendBody).
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: MediaQuery.paddingOf(context).bottom + AppSpacing.md,
+              ),
             ),
           ],
         ),
