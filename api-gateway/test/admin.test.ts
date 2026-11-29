@@ -302,6 +302,13 @@ test.describe('administration API', { skip: skipWithoutMongo }, () => {
         assert.equal(cancelled.order.staff_note, 'Chưa thấy tiền về với mã đơn này');
         assert.equal((await admin('POST', `/admin/payments/${second.code}/cancel`, { reason: 'Khách đặt nhầm' })).statusCode, 409);
 
+        // A renewal (the plan in use) is an order like any other: listed while waiting, then once reported.
+        const renewal = (await call(buyer, 'POST', '/payments/orders', { plan_code: 'basic', months: 12 })).json().order;
+        assert.equal(renewal.status, 'pending');
+        assert.ok((await admin('GET', '/admin/payments?tab=pending')).json().items.some((item: any) => item.code === renewal.code));
+        await call(buyer, 'POST', `/payments/orders/${renewal.code}/report`);
+        assert.ok((await admin('GET', '/admin/payments')).json().items.some((item: any) => item.code === renewal.code));
+
         const log = (await admin('GET', `/admin/audit?account_id=${buyer.id}`)).json();
         assert.deepEqual(log.items.map((item: any) => [item.action, item.details.code]), [
             ['payment.cancelled', second.code],
