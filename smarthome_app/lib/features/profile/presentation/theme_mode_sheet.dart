@@ -8,6 +8,8 @@ import '../../../core/theme/theme_mode_controller.dart';
 Future<void> showThemeModeSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
+    // Above the tab bar, which would hide the sheet's buttons.
+    useRootNavigator: true,
     showDragHandle: true,
     builder: (_) => const ThemeModeSheet(),
   );

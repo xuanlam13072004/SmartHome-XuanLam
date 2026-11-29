@@ -10,6 +10,8 @@ import '../widgets/password_field.dart';
 Future<void> showChangePasswordSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
+    // Above the tab bar, which would hide the sheet's buttons.
+    useRootNavigator: true,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => const ChangePasswordSheet(),

@@ -14,19 +14,10 @@ import '../../payments/providers/payments_providers.dart';
 import '../data/assistant_models.dart';
 import '../providers/assistant_providers.dart';
 
-String _number(int value) {
-  final digits = value.toString();
-  final buffer = StringBuffer();
-  for (var i = 0; i < digits.length; i++) {
-    if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('.');
-    buffer.write(digits[i]);
-  }
-  return buffer.toString();
-}
-
 /// "Gói dịch vụ": the assistant's monthly allowance, the plans to buy and the
 /// payment history. Only the assistant is limited; controlling devices and
-/// alerts are always free.
+/// alerts are always free. While a paid plan runs it can be renewed or
+/// upgraded; the lower plans are dimmed, with nothing to tap.
 class PlansScreen extends ConsumerWidget {
   const PlansScreen({super.key});
 
@@ -66,16 +57,7 @@ class PlansScreen extends ConsumerWidget {
             data: (data) => [
               _UsageCard(usage: data),
               const SizedBox(height: AppSpacing.lg),
-              for (final plan in data.plans)
-                _PlanCard(
-                  plan: plan,
-                  current: plan.code == data.plan.code,
-                  // The server sells only the same plan or a higher one while a paid plan runs.
-                  note: _soldLater(options, data, plan),
-                  onBuy: _purchasable(options, plan.code) == null
-                      ? null
-                      : () => showBuyPlanSheet(context, _purchasable(options, plan.code)!, currentPlan: data.plan.code),
-                ),
+              for (final plan in data.plans) _planCard(context, data, options, plan),
               const SizedBox(height: AppSpacing.sm),
               Text(
                 'Giới hạn chỉ áp dụng cho trợ lý. Điều khiển thiết bị trên ứng dụng và cảnh báo an toàn luôn miễn phí.',
@@ -95,12 +77,37 @@ class PlansScreen extends ConsumerWidget {
   }
 }
 
-/// A paid plan below the one in use: sold again once that one ends.
-String? _soldLater(PaymentOptions? options, AssistantUsage usage, AssistantPlan plan) {
-  final until = usage.expiresAt;
-  if (options == null || !options.available || until == null) return null;
-  if (plan.priceVnd == 0 || plan.code == usage.plan.code || _purchasable(options, plan.code) != null) return null;
-  return 'Mua được sau ${TimeFormat.date(until)}';
+/// A paid plan is in use (it has an end).
+bool _paidPlanRuns(AssistantUsage usage) => usage.expiresAt != null && usage.plan.priceVnd > 0;
+
+/// Below the paid plan in use: not sold until that one ends (the server refuses it too).
+bool _belowPaidPlan(AssistantUsage usage, AssistantPlan plan) =>
+    _paidPlanRuns(usage) && plan.priceVnd > 0 && plan.priceVnd < usage.plan.priceVnd;
+
+/// What buying [plan] does now; null when it cannot be bought.
+PlanPurchase? _purchaseOf(AssistantUsage usage, AssistantPlan plan, PaymentOptions? options) {
+  if (plan.priceVnd == 0 || _belowPaidPlan(usage, plan) || _purchasable(options, plan.code) == null) return null;
+  if (plan.code == usage.plan.code) return PlanPurchase.renew;
+  return _paidPlanRuns(usage) ? PlanPurchase.upgrade : PlanPurchase.buy;
+}
+
+Widget _planCard(BuildContext context, AssistantUsage usage, PaymentOptions? options, AssistantPlan plan) {
+  final purchase = _purchaseOf(usage, plan, options);
+  return _PlanCard(
+    plan: plan,
+    current: plan.code == usage.plan.code,
+    locked: _belowPaidPlan(usage, plan),
+    purchase: purchase,
+    onBuy: purchase == null
+        ? null
+        : () => showBuyPlanSheet(
+              context,
+              _purchasable(options, plan.code)!,
+              purchase: purchase,
+              currentPlanName: usage.plan.name,
+              currentEndsAt: usage.expiresAt,
+            ),
+  );
 }
 
 PaymentPlan? _purchasable(PaymentOptions? options, String code) {
@@ -177,7 +184,7 @@ class _UsageCard extends StatelessWidget {
             child: LinearProgressIndicator(value: usage.usedFraction, minHeight: 8),
           ),
           const SizedBox(height: AppSpacing.sm),
-          Text('Đã dùng ${_number(usage.usedTokens)} / ${_number(usage.plan.monthlyTokens)} token tháng này', style: muted),
+          Text('Đã dùng ${formatThousands(usage.usedTokens)} / ${formatThousands(usage.plan.monthlyTokens)} token tháng này', style: muted),
           if (usage.resetsAt != null)
             Text('Làm mới vào ${TimeFormat.dateTime(usage.resetsAt!)}', style: muted),
           if (usage.expiresAt != null)
@@ -194,57 +201,92 @@ class _UsageCard extends StatelessWidget {
 }
 
 class _PlanCard extends StatelessWidget {
-  const _PlanCard({required this.plan, required this.current, this.note, this.onBuy});
+  const _PlanCard({required this.plan, required this.current, required this.locked, this.purchase, this.onBuy});
 
   final AssistantPlan plan;
   final bool current;
 
-  /// Why it cannot be bought now.
-  final String? note;
+  /// Below the paid plan in use: shown for comparison, nothing to tap.
+  final bool locked;
 
-  /// Buy (or renew) this plan; null when it cannot be bought here.
+  /// Renew, upgrade or buy; null: no button.
+  final PlanPurchase? purchase;
   final VoidCallback? onBuy;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.smMd),
-      child: NeuCard(
-        child: Row(
-          children: [
-            Icon(plan.priceVnd == 0 ? LucideIcons.zap : LucideIcons.crown, color: context.colorScheme.primary),
-            const SizedBox(width: AppSpacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(plan.name, style: context.textTheme.titleSmall),
-                  Text(
-                    '${_number(plan.monthlyTokens)} token/tháng · khoảng ${_number(plan.approximateTurns)} lượt hỏi',
-                    style: context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant),
-                  ),
-                ],
+    final scheme = context.colorScheme;
+    final card = NeuCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(plan.priceVnd == 0 ? LucideIcons.zap : LucideIcons.crown, color: scheme.primary),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: AppSpacing.xs,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(plan.name, style: context.textTheme.titleSmall),
+                        if (current) const _CurrentBadge(),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${formatThousands(plan.monthlyTokens)} token/tháng · khoảng ${formatThousands(plan.approximateTurns)} lượt hỏi',
+                      style: context.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                if (current)
-                  Chip(label: const Text('Đang dùng'), visualDensity: VisualDensity.compact)
-                else
-                  Text(
-                    plan.priceVnd == 0 ? 'Miễn phí' : '${_number(plan.priceVnd)}đ/tháng',
-                    style: context.textTheme.labelLarge,
-                  ),
-                if (onBuy != null)
-                  TextButton(onPressed: onBuy, child: Text(current ? 'Gia hạn' : 'Mua'))
-                else if (note != null)
-                  Text(note!, style: context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant)),
-              ],
+              const SizedBox(width: AppSpacing.sm),
+              Text(plan.priceVnd == 0 ? 'Miễn phí' : '${formatVnd(plan.priceVnd)}/tháng', style: context.textTheme.labelLarge),
+            ],
+          ),
+          if (purchase != null) ...[
+            const SizedBox(height: AppSpacing.smMd),
+            Align(
+              alignment: Alignment.centerRight,
+              child: purchase == PlanPurchase.renew
+                  ? FilledButton.tonal(onPressed: onBuy, child: const Text('Gia hạn'))
+                  : FilledButton(
+                      onPressed: onBuy,
+                      child: Text(purchase == PlanPurchase.upgrade ? 'Nâng cấp' : 'Mua gói'),
+                    ),
             ),
           ],
-        ),
+        ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.smMd),
+      child: locked ? Opacity(opacity: 0.45, child: card) : card,
+    );
+  }
+}
+
+/// "Đang dùng" next to the plan's name.
+class _CurrentBadge extends StatelessWidget {
+  const _CurrentBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = context.colorScheme.primary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 2),
+      decoration: BoxDecoration(
+        color: primary.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AppRadius.full),
+      ),
+      child: Text(
+        'Đang dùng',
+        style: context.textTheme.labelSmall?.copyWith(color: primary, fontWeight: FontWeight.w600),
       ),
     );
   }

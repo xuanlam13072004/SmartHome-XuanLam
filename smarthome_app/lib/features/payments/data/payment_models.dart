@@ -8,16 +8,19 @@ int _int(Object? value) => value is num ? value.toInt() : 0;
 
 DateTime? _time(Object? value) => value is String ? DateTime.tryParse(value)?.toLocal() : null;
 
-/// Thousands with dots: 490000 → "490.000".
-String formatVnd(int value) {
+/// Thousands with dots: 1500000 → "1.500.000".
+String formatThousands(int value) {
   final digits = value.toString();
   final buffer = StringBuffer();
   for (var i = 0; i < digits.length; i++) {
     if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('.');
     buffer.write(digits[i]);
   }
-  return '$bufferđ';
+  return buffer.toString();
 }
+
+/// Dong: 490000 → "490.000đ".
+String formatVnd(int value) => '${formatThousands(value)}đ';
 
 class PlanPrice {
   const PlanPrice({required this.months, required this.amount});

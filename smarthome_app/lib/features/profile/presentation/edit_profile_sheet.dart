@@ -8,6 +8,8 @@ import '../providers/account_providers.dart';
 Future<void> showEditProfileSheet(BuildContext context, {required String currentName}) {
   return showModalBottomSheet<void>(
     context: context,
+    // Above the tab bar, which would hide the sheet's buttons.
+    useRootNavigator: true,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => EditProfileSheet(currentName: currentName),
