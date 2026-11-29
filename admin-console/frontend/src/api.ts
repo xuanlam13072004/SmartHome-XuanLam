@@ -17,6 +17,9 @@ import type {
   DeviceLivePayload,
   DevicePairing,
   DeviceStatePatch,
+  EnvironmentAction,
+  EnvironmentKind,
+  EnvironmentSnapshot,
   FactoryBatch,
   FactoryDevice,
   OwnSession,
@@ -30,6 +33,9 @@ import type {
   ProbeParams,
   ProbeResult,
   RunConfig,
+  ScenarioBatchSummary,
+  ScenarioDescription,
+  ScenarioStatus,
   SimulatedDevice,
   SimulatedUser,
   SimulationRun,
@@ -222,6 +228,44 @@ export const updateDeviceState = (
   method: 'PATCH',
   body: JSON.stringify(state),
 })
+
+// ── Environment model and device scenarios ────────────────────────────────
+
+export const fetchScenarios = async (): Promise<ScenarioDescription[]> =>
+  (await sim<{ scenarios: ScenarioDescription[] }>('/scenarios')).scenarios
+
+export const fetchDeviceEnvironment = (mac: string) =>
+  sim<{ kind: EnvironmentKind; environment: EnvironmentSnapshot; scenario: ScenarioStatus | null }>(
+    `/devices/${encodeURIComponent(mac)}/environment`,
+  )
+
+export const applyDeviceEnvironment = (mac: string, action: EnvironmentAction) =>
+  sim<{ state: NonNullable<SimulatedDevice['state_snapshot']>; environment: EnvironmentSnapshot }>(
+    `/devices/${encodeURIComponent(mac)}/environment`,
+    { method: 'POST', body: JSON.stringify(action) },
+  )
+
+export const fetchDeviceScenario = async (mac: string): Promise<ScenarioStatus | null> =>
+  (await sim<{ scenario: ScenarioStatus | null }>(`/devices/${encodeURIComponent(mac)}/scenario`)).scenario
+
+export const startDeviceScenario = async (mac: string, scenarioId: string): Promise<ScenarioStatus> =>
+  (await sim<{ scenario: ScenarioStatus }>(`/devices/${encodeURIComponent(mac)}/scenario`, {
+    method: 'POST', body: JSON.stringify({ scenario_id: scenarioId }),
+  })).scenario
+
+export const stopDeviceScenario = (mac: string) =>
+  sim(`/devices/${encodeURIComponent(mac)}/scenario`, { method: 'DELETE' })
+
+export const fetchScenarioBatch = async (runId: string): Promise<ScenarioBatchSummary | null> =>
+  (await sim<{ batch: ScenarioBatchSummary | null }>(`/simulation-runs/${encodeURIComponent(runId)}/scenario-batch`)).batch
+
+export const startScenarioBatch = async (runId: string, body: { scenario_id: string; count: number; spread_seconds: number }) =>
+  (await sim<{ batch: ScenarioBatchSummary }>(`/simulation-runs/${encodeURIComponent(runId)}/scenario-batch`, {
+    method: 'POST', body: JSON.stringify(body),
+  })).batch
+
+export const stopScenarioBatch = (runId: string) =>
+  sim(`/simulation-runs/${encodeURIComponent(runId)}/scenario-batch`, { method: 'DELETE' })
 
 export const performPhysicalPumpAction = (mac: string, action: 'start' | 'stop') =>
   sim<{ state: NonNullable<SimulatedDevice['state_snapshot']> }>(

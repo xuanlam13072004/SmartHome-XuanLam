@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-11-29 (mục đầu: thanh toán không còn chế độ thử, "Tôi đã chuyển khoản", trợ lý chỉ đọc to khi được bảo, Simulator nối thẳng qua mạng `smarthome-public`; tiếp theo: broker EMQX, API xưởng, Simulator đứng ngoài hệ thống). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-11-29 (mục đầu: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; tiếp theo: thanh toán không còn chế độ thử, "Tôi đã chuyển khoản", trợ lý chỉ đọc to khi được bảo, Simulator nối thẳng qua mạng `smarthome-public`; tiếp theo: broker EMQX, API xưởng, Simulator đứng ngoài hệ thống). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -13,6 +13,50 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 5. Khi test simulator, dùng DB/test data được giới hạn rõ ràng; không để lại user, device, file video hoặc dữ liệu rác trong hệ thống người dùng.
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
+
+## Thay đổi ngày 2026-11-29 (chiều): Simulator đo như thật, có cơ sở khoa học
+
+Người dùng: "mọi chỉ số từ simulator … phải chặt chẽ, kịch bản phải rõ ràng,
+không được nhảy loạn (thấy nhiệt độ lên 125 °C)"; mọi số liệu phải có cơ sở
+để viết báo cáo; chưa đụng thiết bị thật. Chi tiết, công thức, nguồn và giả
+định: `docs/architecture/simulator-models.md`.
+
+- **Bỏ bước ngẫu nhiên** trong `telemetry-generator.ts` (`evolveState` giờ chỉ
+  ghi số đo của cảm biến ảo và uptime thật). Ba lớp mới trong
+  `device-simulator/backend/src/environment/`: môi trường (khí hậu QCVN
+  02:2022/BXD theo vùng và tháng hiện tại, bếp, vườn FAO-56, mưa, Wi-Fi ITU-R
+  P.1238) → cảm biến ảo (DHT11, MQ-2 theo datasheet: dải đo, độ phân giải,
+  sai số riêng theo MAC, trễ, làm nóng 30 s) → firmware ảo (`hazard-siren.ts`,
+  `irrigation-controller.ts`). Nhiễu là hàm băm (MAC, thời điểm): chạy lại ra
+  lại đúng số. Mọi hằng số ở `parameters.ts`, chỗ giả định ghi `ASSUMPTION`.
+- **Mỗi người dùng ảo một vùng** (băm id tài khoản: Bắc/Láng, Trung/Đà Nẵng,
+  Nam/Cần Thơ — TP.HCM không có số liệu trong các bảng giờ của QCVN). Simulator
+  đặt vị trí nhà của tài khoản ảo (nếu chưa có) là tỉnh của vùng và đọc
+  `GET /weather` như app để lấy **mưa** (Thời tiết giả lập/dự báo); nhiệt độ,
+  độ ẩm vẫn theo QCVN. Có giới hạn lượt đọc (`SIM_WEATHER_*`).
+- **Ngưỡng firmware ảo** (chỉ Simulator; firmware thật chưa đổi): gas
+  10/20 % LEL (trễ 2), nhiệt ≥ 43 °C hoặc +8 °C/60 s, ẩm 90 % đủ 10 phút →
+  "Cần chú ý" (nhiệt/ẩm không mở sự cố); `gas_level` hiểu là % LEL,
+  `smoke_level = gas_level` như firmware thật. Tưới giữ hằng số catalog 45/50;
+  bể `low` dưới 10 %, `empty` ≤ 2 %. Firmware ảo phát sự kiện của catalog:
+  `flame_detected`, `gas_threshold_crossed`/`smoke_threshold_crossed`,
+  `incident_started` (cause), `incident_acknowledged`, `incident_resolved`
+  (reset kiểm tra ràng buộc catalog), `rain_started`/`rain_stopped`,
+  `water_availability_changed`, `automatic_watering_suppressed`.
+- **Không nhập tay số đo**: PATCH state các giá trị do cảm biến đo trả 409
+  `ENVIRONMENT_MANAGED_STATE`. Thay bằng tác động vật lý
+  `POST /api/devices/:mac/environment` và **kịch bản** (14 kịch bản,
+  `src/scenarios/`: rò gas, cháy, nóng, nồm, lỗi cảm biến, khởi động lại, tự
+  tưới, bể cạn, mưa đóng mái, Wi-Fi yếu) có thời điểm dự kiến tính từ mô hình,
+  tự chấm và đối chiếu sự kiện đã vào backend; chạy hàng loạt theo run.
+  Thiết bị lấy mẫu 2 s khi có biến động/kịch bản, gửi ngay khi trạng thái
+  quan trọng đổi.
+- Console: tab **Môi trường & kịch bản** ở chi tiết thiết bị
+  (`EnvironmentWorkbench.tsx`, biểu đồ `ScenarioChart.tsx`), khung **Kịch bản
+  hàng loạt** ở trang Kiểm thử tải; các ô sửa số đo cũ thành chỉ đọc.
+- Kiểm tra: Simulator 177/177 test (mới: `environment.test.ts`,
+  `scenarios.test.ts` chạy từng kịch bản trên mô hình với nhiều sai số cảm
+  biến, `runtime-environment.test.ts`); tsc sạch; Console tsc/oxlint/vite sạch.
 
 ## Thay đổi ngày 2026-11-29: thanh toán như thật, đọc to theo lựa chọn, thanh menu dáng núi Phú Sĩ, Tổng quan mới
 

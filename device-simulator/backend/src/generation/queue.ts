@@ -716,6 +716,7 @@ export class GenerationQueue {
             assignmentFromClaim(device),
             await ensureAccessPin(device),
             device.irrigation_session,
+            { ownerAccountId: device.simulator_user_id || undefined },
         );
         manager.scheduleConnect(runtime);
     }

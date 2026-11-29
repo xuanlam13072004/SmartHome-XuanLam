@@ -65,6 +65,7 @@ export const restoreDeviceRuntimes = async (
                 assignmentFromClaim(device),
                 await ensureAccessPin(device),
                 device.irrigation_session,
+                { ownerAccountId: device.simulator_user_id || undefined },
             );
             // A runtime that already exists (paused run resumed) continues at once;
             // a new one is connected by the scheduler.

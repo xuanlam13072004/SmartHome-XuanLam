@@ -163,3 +163,24 @@ export const mergeDevicePatch = (
   next.state_version += 1
   return next
 }
+
+/**
+ * Values the Simulator's environment model and virtual sensors produce
+ * (device-simulator environment/home-model.ts). They are read-only here: the
+ * "Môi trường & kịch bản" tab changes them through physical causes.
+ */
+const MODEL_OWNED: Record<string, string[]> = {
+  temperature_measurement: ['temperature'],
+  humidity_measurement: ['humidity'],
+  gas_measurement: ['gas_level', 'calibration_state'],
+  smoke_measurement: ['smoke_level', 'calibration_state'],
+  flame_detection: ['flame_detected'],
+  soil_moisture_measurement: ['moisture_level', 'sensor_state'],
+  water_level_measurement: ['level_normalized', 'water_availability', 'sensor_state'],
+  rain_detection: ['rain_detected'],
+  hazard_controller: ['risk_level'],
+  system_diagnostics: ['wifi_rssi', 'uptime'],
+}
+
+export const isModelOwned = (capabilityId: string, propertyId: string): boolean =>
+  MODEL_OWNED[capabilityId]?.includes(propertyId) ?? false

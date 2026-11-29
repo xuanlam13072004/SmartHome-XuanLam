@@ -97,6 +97,14 @@ const envSchema = z.object({
     FACTORY_TELEMETRY_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(3600).default(30),
     FACTORY_MAX_BATCH_SIZE: z.coerce.number().int().min(1).max(200).default(20),
 
+    // Environment model (docs/architecture/simulator-models.md): how often a
+    // virtual user's home weather is read from the Gateway (GET /weather) for
+    // the rain sensors and gardens, stretched to stay under the request cap;
+    // 0 turns the link off (rain only from the Console and scenarios).
+    SIM_WEATHER_POLL_SECONDS: z.coerce.number().int().min(0).max(3600).default(120),
+    SIM_WEATHER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
+    SIM_WEATHER_MAX_REQUESTS_PER_SECOND: z.coerce.number().positive().max(1000).default(5),
+
     // Virtual SD card of all virtual cameras (camera contract, section 9).
     SIMULATOR_MEDIA_ROOT: z.string().min(1).default('./simulator-media'),
     SIMULATOR_MEDIA_QUOTA_BYTES: z.coerce.number().int().min(64 * 1024 * 1024)

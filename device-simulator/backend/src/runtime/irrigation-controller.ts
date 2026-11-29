@@ -7,6 +7,8 @@ import type { DeviceEventDraft } from './entrance-controller';
 export interface IrrigationSession {
     cycle?: { id: string; started_at: number; duration_seconds: number; source: 'remote' | 'local_button' | 'automatic' };
     cooldown_until?: number;
+    /** Why automatic watering is being held back (reported once per episode). */
+    suppressed?: 'soil_sensor_fault' | 'reservoir_unknown' | 'low_water' | 'cooldown';
 }
 export interface IrrigationTransition {
     state: DeviceState;
@@ -33,6 +35,10 @@ const waterSafety = (state: DeviceState, product: ProductCatalog): 'reservoir_se
     const water = state.instances[reservoir?.instance_id || '']?.reported;
     if (water?.sensor_state !== 'ready') return 'reservoir_sensor_fault';
     return water.water_availability === 'available' ? null : 'low_water';
+};
+const soilFault = (state: DeviceState, product: ProductCatalog): boolean => {
+    const { soil } = definitions(product);
+    return state.instances[soil?.instance_id || '']?.reported.sensor_state === 'fault';
 };
 const soilValue = (state: DeviceState, product: ProductCatalog): number | null => {
     const { soil } = definitions(product);
@@ -111,10 +117,27 @@ export function advanceIrrigation(state: DeviceState, session: IrrigationSession
         next.state_version += 1;
         return { state: next, session, events: [] };
     }
-    if (automatic && moisture !== null && moisture <= limits.target - limits.hysteresis && !waterSafety(state, product) && (session.cooldown_until || 0) <= now) {
-        return startIrrigation(state, session, product, limits.duration, 'automatic', now);
+    // Automatic watering: start at target − hysteresis (catalog constants).
+    // When it should water but cannot, say why once (automatic_watering_suppressed).
+    const dry = moisture !== null && moisture <= limits.target - limits.hysteresis;
+    const safety = waterSafety(state, product);
+    const reason: IrrigationSession['suppressed'] = !automatic ? undefined
+        : soilFault(state, product) ? 'soil_sensor_fault'
+            : !dry ? undefined
+                : safety === 'reservoir_sensor_fault' ? 'reservoir_unknown'
+                    : safety === 'low_water' ? 'low_water'
+                        : (session.cooldown_until || 0) > now ? 'cooldown' : undefined;
+    if (automatic && dry && !reason) {
+        return startIrrigation(state, { ...session, suppressed: undefined }, product, limits.duration, 'automatic', now);
     }
-    return { state, session, events: [] };
+    if (reason === session.suppressed) return { state, session, events: [] };
+    const next = { ...session, suppressed: reason };
+    if (!reason) return { state, session: next, events: [] };
+    return {
+        state,
+        session: next,
+        events: [{ instance_id: policy.instance_id, event_name: 'automatic_watering_suppressed', data: { reason } }],
+    };
 }
 
 export function irrigationOperation(state: DeviceState, session: IrrigationSession, product: ProductCatalog, operation: { instance_id: string; operation_name: string; input: Record<string, unknown> }, now = Date.now()): IrrigationTransition | null {

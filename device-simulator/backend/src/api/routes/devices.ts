@@ -21,6 +21,7 @@ import { decrypt } from '../../security/crypto';
 import { ensureAccessPin } from '../../security/device-pin';
 import { assignmentFromClaim } from '../../runtime/topology';
 import { initializeEntranceController } from '../../runtime/entrance-controller';
+import { findModelOwnedPatch } from '../../environment/home-model';
 import { getFactoryService } from '../../factory/service';
 import { factoryRunContext } from '../../factory/pairing';
 
@@ -428,6 +429,16 @@ const devicesRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
                 },
             });
         }
+        const measured = findModelOwnedPatch(product, parsed.data);
+        if (measured) {
+            return reply.status(409).send({
+                success: false,
+                error: {
+                    code: 'ENVIRONMENT_MANAGED_STATE',
+                    message: `${measured} is measured by a virtual sensor from the environment model. Change the environment (POST /api/devices/:mac/environment) or run a scenario instead.`,
+                },
+            });
+        }
         try {
             validateDeviceStatePatch(product, parsed.data);
         } catch (error) {
@@ -766,6 +777,7 @@ export const getOrCreateRuntime = async (
         assignmentFromClaim(context.device),
         await ensureAccessPin(context.device),
         context.device.irrigation_session,
+        { ownerAccountId: context.device.simulator_user_id || undefined },
     );
 };
 

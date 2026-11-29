@@ -84,6 +84,29 @@ it cannot clean are listed with the reason; the others are not held up.
 Data is kept in Docker named volumes (`simulator_mongodb_data`,
 `simulator_media`), inside Docker Desktop's disk image.
 
+## Environment model, virtual sensors and scenarios
+
+Readings are not random. Each virtual device lives in an environment model:
+the climate of its owner's region (QCVN 02:2022/BXD normals of Láng, Đà Nẵng
+or Cần Thơ, current month), a kitchen (well-mixed room for LPG, cooking, heat
+and humidity through vapour pressure), a garden (FAO-56 water balance with
+Hargreaves ET0, a pump and a 100 L tank), rain (the Gateway's weather for the
+owner's home, `GET /weather`, only the rain) and Wi-Fi (ITU-R P.1238). Virtual
+sensors add the datasheet behaviour (DHT11 0–50 °C / 20–90 %RH, 1-unit
+resolution, per-device error, lag; MQ-2 300–10 000 ppm → ≤ 52.6 % LEL, 30 s
+warm-up, one channel for gas and smoke), and the virtual firmware applies the
+thresholds (gas 10/20 % LEL, heat 43 °C or +8 °C in 60 s, humidity 90 % for
+10 minutes, irrigation 45/50 from the catalog, tank low below 10 %) and emits
+the catalog's firmware events. Measured values cannot be patched by hand
+(409 `ENVIRONMENT_MANAGED_STATE`); the Console's **Môi trường & kịch bản** tab
+applies physical causes instead (`POST /api/devices/:mac/environment`) and runs
+device scenarios with predicted times and automatic checks
+(`/api/devices/:mac/scenario`, `/api/scenarios`), also on many devices of a run
+at once (`/api/simulation-runs/:id/scenario-batch`). Weather reads are capped
+by `SIM_WEATHER_POLL_SECONDS` (120), `SIM_WEATHER_CONCURRENCY` (4) and
+`SIM_WEATHER_MAX_REQUESTS_PER_SECOND` (5). Every equation, constant, source and
+assumption: docs/architecture/simulator-models.md.
+
 ## Load testing at scale
 
 The simulator is sized for about 30 000 devices in one process (measured on the

@@ -32,6 +32,13 @@ The Device Simulator uses only the public API, the factory API and MQTT, with
 its own database, so it can run on a second computer:
 [load-testing.md](load-testing.md).
 
+## Simulator environment model
+
+What every virtual reading is made of (QCVN 02:2022 climate per region, kitchen,
+garden, rain from the Gateway's weather, datasheet sensors, firmware
+thresholds with their sources) and the device test scenarios:
+[simulator-models.md](simulator-models.md).
+
 ## Account center
 
 Profile, login sessions, device sharing, notifications and activity history:

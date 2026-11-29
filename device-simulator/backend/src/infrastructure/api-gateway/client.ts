@@ -44,6 +44,14 @@ export interface AccountDevice extends ClaimedDevice {
 /** An API Gateway refusal: HTTP status and the API's error code (EMAIL_TAKEN, ACCOUNT_OWNS_DEVICES…). */
 export type ApiGatewayError = Error & { statusCode?: number; code?: string };
 
+/** GET /weather: enabled = the Gateway has weather; location null = no home set. */
+export interface AccountWeather {
+    enabled: boolean;
+    mode?: string;
+    location: { area: string; province: string; place: string } | null;
+    weather: { source: string; current: { temperature: number | null; raining: boolean } } | null;
+}
+
 interface ApiErrorEnvelope {
     error?: string | {
         code?: string;
@@ -148,6 +156,18 @@ export class ApiGatewayClient {
             `/devices/${encodeURIComponent(mac)}/events?limit=${Math.min(Math.max(limit, 1), 100)}`,
             { headers: this.bearer(accessToken) }, options);
         return data.events ?? [];
+    }
+
+    /** The weather of the account's home as the app shows it (GET /weather). */
+    async weather(accessToken: string, options: RequestOptions = {}): Promise<AccountWeather> {
+        return this.request<AccountWeather>('/weather', { headers: this.bearer(accessToken) }, options);
+    }
+
+    /** Sets the account's home to a province (its main area), like the app's "Vị trí nhà". */
+    async setHomeProvince(accessToken: string, province: string, options: RequestOptions = {}): Promise<void> {
+        await this.request('/me/home-location', {
+            method: 'PUT', headers: this.bearer(accessToken, true), body: JSON.stringify({ province }),
+        }, options);
     }
 
     /** One command's status and timestamps (created_at, completed_at). */

@@ -2,7 +2,6 @@ import type {
     CapabilityOperation,
     CapabilityProperty,
     ProductCatalog,
-    ValueSchema,
 } from '../catalog/loader';
 import {
     validateOperationInput,
@@ -92,27 +91,21 @@ export const removeCatalogConstants = (
     return next;
 };
 
-const realisticNumbers: Record<string, number> = {
-    temperature: 25,
-    humidity: 58,
-    illuminance: 650,
-    moisture_level: 62,
-    level_normalized: 72,
-    gas_level: 12,
-    smoke_level: 4,
-    voltage: 220,
-    current: 1.2,
-    active_power: 264,
-    accumulated_energy: 12.5,
-    wifi_rssi: -60,
+/**
+ * Seeds of a new device's numeric readings before its first sample. They are
+ * only placeholders: the environment model (environment/home-model.ts)
+ * replaces every sensor value at the first telemetry.
+ */
+const seedNumbers: Record<string, number> = {
+    temperature: 26,
+    humidity: 70,
+    moisture_level: 50,
+    level_normalized: 80,
+    gas_level: 0,
+    smoke_level: 0,
+    wifi_rssi: -55,
     uptime: 0,
 };
-
-// Only explicit simulated measurements are allowed to drift automatically.
-// Other numeric reported values (for example an MPU6050 door angle or pump
-// runtime) represent physical state and must change only through their
-// dedicated device logic.
-const autoEvolvingReportedProperties = new Set(Object.keys(realisticNumbers));
 
 const seedValue = (property: CapabilityProperty): unknown => {
     if (
@@ -122,7 +115,7 @@ const seedValue = (property: CapabilityProperty): unknown => {
         return 'ready';
     }
     if (property.default !== null && property.default !== undefined) return clone(property.default);
-    if (realisticNumbers[property.id] !== undefined) return realisticNumbers[property.id];
+    if (seedNumbers[property.id] !== undefined) return seedNumbers[property.id];
     if (property.type === 'number' || property.type === 'integer') {
         const minimum = property.minimum ?? 0;
         const maximum = property.maximum ?? minimum + 100;
@@ -186,47 +179,31 @@ export const generateInitialState = (product: ProductCatalog): DeviceState => {
     return state;
 };
 
-const randomWalk = (value: number, schema: ValueSchema): number => {
-    const minimum = schema.minimum ?? value - 10;
-    const maximum = schema.maximum ?? value + 10;
-    const step = Math.max((maximum - minimum) / 100, schema.type === 'integer' ? 1 : 0.1);
-    const next = Math.min(maximum, Math.max(minimum, value + (Math.random() > 0.5 ? step : -step)));
-    return schema.type === 'integer' ? Math.round(next) : Math.round(next * 10) / 10;
-};
+/** What writes a device's sensor readings into its state (environment/home-model.ts). */
+export interface ReadingSource {
+    writeReadings(state: DeviceState): boolean;
+}
 
-const controlledPaths = (product: ProductCatalog): Set<string> => {
-    const paths = new Set<string>();
-    for (const operation of Object.values(product.operations)) {
-        for (const effect of operation.effects || []) {
-            if (effect.property) paths.add(`${operation.instance_id}.${effect.property}`);
-        }
-    }
-    return paths;
-};
-
-export const evolveState = (current: DeviceState, product: ProductCatalog): DeviceState => {
+/**
+ * The state of the next telemetry: the sensors' readings from the environment
+ * model and the uptime since boot. Nothing else changes by itself — values
+ * that are not measured (a door angle, pump runtime, a mode) change only
+ * through their own device logic, and nothing drifts at random.
+ */
+export const evolveState = (
+    current: DeviceState,
+    product: ProductCatalog,
+    readings?: ReadingSource,
+    uptimeSeconds?: number,
+): DeviceState => {
     const next = removeCatalogConstants(current, product);
-    const controlled = controlledPaths(product);
     // Devices saved before warm-up was simulated still report `unknown`.
     let changed = completeSensorWarmUp(next, product);
-    for (const instance of product.capability_instances) {
-        for (const property of instance.properties) {
-            if (isCatalogConstant(property)) continue;
-            if (!['number', 'integer'].includes(property.type)) continue;
-            if (property.channel === 'reported') {
-                if (controlled.has(`${instance.instance_id}.${property.id}`)) continue;
-                if (!autoEvolvingReportedProperties.has(property.id)) continue;
-                const value = next.instances[instance.instance_id]?.reported[property.id];
-                if (typeof value === 'number') {
-                    next.instances[instance.instance_id].reported[property.id] = randomWalk(value, property);
-                    changed = true;
-                }
-            } else if (property.channel === 'diagnostic') {
-                const value = next.diagnostics[instance.instance_id]?.[property.id];
-                if (typeof value !== 'number') continue;
-                next.diagnostics[instance.instance_id][property.id] = property.id === 'uptime'
-                    ? value + 1
-                    : randomWalk(value, property);
+    if (readings?.writeReadings(next)) changed = true;
+    if (uptimeSeconds !== undefined) {
+        for (const values of Object.values(next.diagnostics)) {
+            if (typeof values.uptime === 'number' && values.uptime !== uptimeSeconds) {
+                values.uptime = uptimeSeconds;
                 changed = true;
             }
         }

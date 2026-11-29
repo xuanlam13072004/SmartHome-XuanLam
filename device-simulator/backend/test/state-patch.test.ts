@@ -42,15 +42,20 @@ const current = {
     diagnostics: { main: { online: true, firmware_status: 'healthy' } },
 };
 
-test('automatic evolution changes explicit measurements but not arbitrary physical numbers', () => {
-    const originalRandom = Math.random;
-    Math.random = () => 1;
-    try {
-        const evolved = evolveState(current, product);
-        assert.equal(evolved.instances.main.reported.temperature, 26);
-    } finally {
-        Math.random = originalRandom;
-    }
+test('evolution never drifts values at random: only sensor readings and uptime change', () => {
+    const unchanged = evolveState(current, product);
+    assert.equal(unchanged.instances.main.reported.temperature, 25);
+    assert.equal(unchanged.state_version, current.state_version);
+
+    const measured = evolveState(current, product, {
+        writeReadings: (state) => {
+            state.instances.main.reported.temperature = 24;
+            return true;
+        },
+    });
+    assert.equal(measured.instances.main.reported.temperature, 24);
+    assert.equal(measured.state_version, current.state_version + 1);
+    assert.equal(current.instances.main.reported.temperature, 25, 'the input state is not mutated');
 });
 
 const doorProduct: ProductCatalog = {

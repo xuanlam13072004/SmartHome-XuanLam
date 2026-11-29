@@ -337,6 +337,13 @@ export class RuntimeManager implements RuntimeTransportCoordinator {
         return devices.length;
     }
 
+    /** The live runtimes of a run, in MAC order (scenario batches pick from these). */
+    runDevices(runId: string): DeviceRuntime[] {
+        return [...this.devices.values()]
+            .filter((device) => device.runId === runId)
+            .sort((left, right) => left.id.localeCompare(right.id));
+    }
+
     async pauseDevice(mac: string): Promise<void> {
         const device = this.getDevice(mac);
         if (device) await device.pause();

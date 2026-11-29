@@ -1,14 +1,12 @@
 import type { ProductCatalog } from '../catalog/loader';
+import type { HazardFirmwareInputs } from '../environment/home-model';
+import { HAZARD_LIMITS } from '../environment/parameters';
 import type { DeviceOperation } from '../generation/operation-validation';
 import type { DeviceState } from '../generation/telemetry-generator';
+import { DeviceOperationRejection } from './camera-controller';
+import type { DeviceEventDraft } from './entrance-controller';
 
 export const ALLOWED_MUTE_DURATIONS_SECONDS = [60, 180, 300, 600, 1800] as const;
-export const SIMULATED_HAZARD_THRESHOLDS = {
-    gasWarning: 50,
-    gasAlarm: 70,
-    smokeWarning: 45,
-    smokeAlarm: 65,
-} as const;
 
 export interface SirenTimerPlan {
     instanceId: string;
@@ -151,38 +149,55 @@ const firstReportedValue = (state: DeviceState, propertyId: string): unknown => 
     return undefined;
 };
 
-const simulatedRiskLevel = (state: DeviceState): string => {
+/**
+ * Risk level of the virtual hazard firmware, in the order of the real one
+ * (firmware/hazard-controller calculateRisk): a flame is an emergency, the
+ * MQ-2 alarm band an alarm even while another sensor is unhealthy, then a
+ * sensor fault, then a warning. Thresholds in %LEL (parameters.ts). Without
+ * [inputs] (no environment: tests, a stored state) the bands come from the
+ * reported values without hysteresis.
+ */
+export const simulatedRiskLevel = (state: DeviceState, inputs?: HazardFirmwareInputs): string => {
     const flameDetected = Object.values(state.instances).some(envelope => (
         envelope.reported.flame_detected === true
     ));
     if (flameDetected) return 'emergency';
 
     const gasLevel = Number(firstReportedValue(state, 'gas_level'));
-    const smokeLevel = Number(firstReportedValue(state, 'smoke_level'));
-    if (
-        gasLevel >= SIMULATED_HAZARD_THRESHOLDS.gasAlarm
-        || smokeLevel >= SIMULATED_HAZARD_THRESHOLDS.smokeAlarm
-    ) {
-        return 'alarm';
-    }
+    const band = inputs?.gasBand ?? (
+        gasLevel >= HAZARD_LIMITS.gasAlarmPercentLel ? 2
+            : gasLevel >= HAZARD_LIMITS.gasWarningPercentLel ? 1 : 0
+    );
+    if (band === 2) return 'alarm';
 
     const calibrationStates = Object.values(state.instances)
         .map(envelope => envelope.reported.calibration_state)
         .filter(value => value !== undefined);
     if (calibrationStates.some(value => value !== 'ready')) return 'sensor_fault';
-    if (
-        gasLevel >= SIMULATED_HAZARD_THRESHOLDS.gasWarning
-        || smokeLevel >= SIMULATED_HAZARD_THRESHOLDS.smokeWarning
-    ) {
-        return 'warning';
-    }
+    if (inputs && !inputs.dhtHealthy) return 'sensor_fault';
+
+    const temperature = Number(firstReportedValue(state, 'temperature'));
+    const heat = inputs
+        ? inputs.heatHigh || inputs.heatRise
+        : temperature >= HAZARD_LIMITS.heatWarningC;
+    if (band === 1 || heat || inputs?.humiditySustained) return 'warning';
     return 'normal';
+};
+
+/** What started an incident (catalog enum of incident_started.cause). */
+const incidentCause = (state: DeviceState, inputs?: HazardFirmwareInputs): string => {
+    const flame = Object.values(state.instances).some(envelope => envelope.reported.flame_detected === true);
+    const gasLevel = Number(firstReportedValue(state, 'gas_level'));
+    const gas = (inputs?.gasBand ?? (gasLevel >= HAZARD_LIMITS.gasAlarmPercentLel ? 2 : 0)) === 2;
+    if (flame && gas) return 'multiple';
+    return flame ? 'flame' : 'gas';
 };
 
 export const reconcileHazardSafetyState = (
     state: DeviceState,
     product: ProductCatalog,
     nowMs = Date.now(),
+    inputs?: HazardFirmwareInputs,
 ): DeviceState => {
     const hazardInstance = product.capability_instances.find(instance => (
         instance.capability_id === 'hazard_controller'
@@ -195,7 +210,7 @@ export const reconcileHazardSafetyState = (
     const previousRisk = String(
         state.instances[hazardInstance.instance_id]?.reported.risk_level || '',
     );
-    const nextRisk = simulatedRiskLevel(state);
+    const nextRisk = simulatedRiskLevel(state, inputs);
     const previousHazard = ['alarm', 'emergency'].includes(previousRisk);
     const nextHazard = ['alarm', 'emergency'].includes(nextRisk);
     const alarmReported = state.instances[alarmInstance.instance_id]?.reported || {};
@@ -237,7 +252,7 @@ export const reconcileHazardSafetyState = (
     if (startsIncident) {
         next.instances[hazardInstance.instance_id].reported.incident_state = 'active';
         next.instances[hazardInstance.instance_id].reported.active_incident_id =
-            `simulated-incident-${nowMs}`;
+            `sim-incident-${nowMs}-${incidentCause(state, inputs)}`;
     }
     next.state_version += 1;
     return next;
@@ -361,4 +376,96 @@ export const normalizeSirenState = (
         next.state_version += 1;
     }
     return next;
+};
+
+// ── Incident lifecycle (hazard_controller) ─────────────────────────────────
+
+const hazardInstanceOf = (product: ProductCatalog) =>
+    product.capability_instances.find(instance => instance.capability_id === 'hazard_controller');
+
+/**
+ * Firmware events of a state transition: `incident_started` when an incident
+ * opens (its id says what caused it). Threshold and flame events come from
+ * the sensors (environment/home-model.ts).
+ */
+export const hazardTransitionEvents = (
+    previous: DeviceState,
+    next: DeviceState,
+    product: ProductCatalog,
+): DeviceEventDraft[] => {
+    const instance = hazardInstanceOf(product);
+    if (!instance) return [];
+    const before = previous.instances[instance.instance_id]?.reported || {};
+    const after = next.instances[instance.instance_id]?.reported || {};
+    if (after.incident_state !== 'active' || !after.active_incident_id
+        || after.active_incident_id === before.active_incident_id) return [];
+    const id = String(after.active_incident_id);
+    const cause = id.split('-').at(-1);
+    return [{
+        instance_id: instance.instance_id,
+        event_name: 'incident_started',
+        data: {
+            incident_id: id,
+            cause: ['gas', 'smoke', 'flame', 'sensor_fault', 'multiple'].includes(String(cause)) ? cause : 'multiple',
+        },
+    }];
+};
+
+export interface HazardOperationOutcome {
+    state: DeviceState;
+    events: DeviceEventDraft[];
+}
+
+/**
+ * acknowledge_incident / reset_incident with the catalog's safety
+ * constraints: the incident exists and its id matches; a reset also needs the
+ * hazard cleared and healthy sensors. Null for any other operation.
+ */
+export const hazardIncidentOperation = (
+    state: DeviceState,
+    product: ProductCatalog,
+    operation: Pick<DeviceOperation, 'instance_id' | 'operation_name' | 'input'>,
+): HazardOperationOutcome | null => {
+    const compiled = product.operations[`${operation.instance_id}.${operation.operation_name}`];
+    if (compiled?.capability_id !== 'hazard_controller') return null;
+    if (!['acknowledge_incident', 'reset_incident'].includes(operation.operation_name)) return null;
+    const reported = state.instances[operation.instance_id]?.reported || {};
+    const incidentId = String(operation.input.incident_id ?? '');
+    const open = reported.incident_state === 'active' || reported.incident_state === 'acknowledged';
+    if (!open) throw new DeviceOperationRejection('INCIDENT_NOT_ACTIVE', 'There is no open incident');
+    if (incidentId !== reported.active_incident_id) {
+        throw new DeviceOperationRejection('INCIDENT_ID_MISMATCH', 'The incident id does not match the open incident');
+    }
+    const next = clone(state);
+    const target = next.instances[operation.instance_id].reported;
+    if (operation.operation_name === 'acknowledge_incident') {
+        if (reported.incident_state === 'acknowledged') return { state, events: [] };
+        target.incident_state = 'acknowledged';
+        next.state_version += 1;
+        return {
+            state: next,
+            events: [{
+                instance_id: operation.instance_id,
+                event_name: 'incident_acknowledged',
+                data: { incident_id: incidentId, source: 'remote' },
+            }],
+        };
+    }
+    if (['alarm', 'emergency'].includes(String(reported.risk_level))) {
+        throw new DeviceOperationRejection('HAZARD_STILL_ACTIVE', 'The hazard is still present; the incident cannot be closed');
+    }
+    if (reported.risk_level === 'sensor_fault') {
+        throw new DeviceOperationRejection('SENSOR_FAULT', 'A sensor is unhealthy; the incident cannot be closed');
+    }
+    target.incident_state = 'idle';
+    target.active_incident_id = null;
+    next.state_version += 1;
+    return {
+        state: next,
+        events: [{
+            instance_id: operation.instance_id,
+            event_name: 'incident_resolved',
+            data: { incident_id: incidentId },
+        }],
+    };
 };

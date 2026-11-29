@@ -22,6 +22,13 @@ import {
     removeCatalogConstants,
 } from '../generation/telemetry-generator';
 import { getMongoDb } from '../infrastructure/mongodb/client';
+import { apiGateway } from '../infrastructure/api-gateway/client';
+import { accessTokenFor } from '../security/user-session';
+import { DeviceEnvironment, findModelOwnedPatch, homeRegion, type Interventions } from '../environment/home-model';
+import { MQ2, SENSOR_SAMPLE_MS } from '../environment/parameters';
+import { getWeatherFeed } from '../environment/weather-feed';
+import { findScenario, scenarioProductMatches, type ScenarioAction } from '../scenarios/catalog';
+import { ScenarioRun, type SystemVerification } from '../scenarios/runner';
 import {
     type BrokerCredentials,
     createDeviceMqttClient,
@@ -44,6 +51,8 @@ import {
     assertSirenOperationAllowed,
     beginSirenTimer,
     completeSirenTimer,
+    hazardIncidentOperation,
+    hazardTransitionEvents,
     normalizeSirenState,
     pendingSirenTimerFromState,
     reconcileHazardSafetyState,
@@ -114,7 +123,15 @@ export interface RuntimeTransportCoordinator {
 export interface DeviceRuntimeOptions {
     /** Factory device without an owner: stay in pairing mode until claimed. */
     awaitClaim?: boolean;
+    /** The virtual user who owns it: their home's climate region and weather. */
+    ownerAccountId?: string;
 }
+
+/** Reported values whose change makes the firmware publish at once (like its telemetryRequested). */
+const SIGNATURE_PROPERTIES = [
+    'risk_level', 'incident_state', 'audible_state', 'flame_detected', 'calibration_state',
+    'sensor_state', 'water_availability', 'rain_detected', 'movement', 'pump_output_state',
+];
 
 interface OperationResult {
     status: 'succeeded' | 'rejected';
@@ -146,6 +163,11 @@ export class DeviceRuntime {
     private irrigationTimer: NodeJS.Timeout | null = null;
     private pendingIrrigationEvents: DeviceEventDraft[] = [];
     private readonly bootedAt = Date.now();
+    private readonly environment: DeviceEnvironment;
+    private readonly ownerAccountId?: string;
+    private sensorTimer: NodeJS.Timeout | null = null;
+    private scenario: ScenarioRun | null = null;
+    private lastScenario: ScenarioRun | null = null;
     private disposed = false;
     private lastPacket: Record<string, unknown> | null = null;
     private loginRefused = false;
@@ -184,6 +206,16 @@ export class DeviceRuntime {
                 : generateInitialState(product), product),
             product,
         ), product);
+        this.ownerAccountId = options.ownerAccountId;
+        this.environment = new DeviceEnvironment({
+            mac,
+            region: homeRegion(options.ownerAccountId, mac),
+            product,
+            state: this.state,
+            bootedAtMs: this.bootedAt,
+        });
+        // The first sample at power-on: readings replace whatever the snapshot held.
+        this.state = this.computeEnvironment(Date.now()).state;
         const entrance = initializeEntranceController(
             this.state,
             product,
@@ -206,6 +238,7 @@ export class DeviceRuntime {
         }
         this.resumeRoofMotionFromState();
         this.resumeSirenTimerFromState();
+        this.ensureSensorSampling();
         if (productHasSecurityCamera(product)) {
             this.camera = new VirtualSecurityCamera({
                 mac: this.mac,
@@ -342,6 +375,9 @@ export class DeviceRuntime {
         this.cancelEntranceTimer();
         if (this.irrigationTimer) clearTimeout(this.irrigationTimer);
         this.irrigationTimer = null;
+        if (this.sensorTimer) clearTimeout(this.sensorTimer);
+        this.sensorTimer = null;
+        this.scenario?.finish(Date.now(), true);
         await this.stateMutationQueue.catch(() => undefined);
         if (this.irrigationSession) {
             await this.applyIrrigationTransition(stopIrrigation(this.state, this.irrigationSession, this.product, 'controller_restart'), false);
@@ -399,6 +435,9 @@ export class DeviceRuntime {
             this.cancelEntranceTimer();
             const irrigation = initializeIrrigation(generateInitialState(this.product), this.product);
             this.irrigationSession = irrigation?.session || null;
+            this.scenario?.finish(Date.now(), true);
+            this.environment.resetPhysical();
+            this.environment.reboot();
             const previousStateVersion = this.state.state_version;
             const next = reconcileHazardSafetyState(
                 generateInitialState(this.product),
@@ -411,7 +450,9 @@ export class DeviceRuntime {
             );
             this.state = entrance?.state || next;
             this.entranceSession = entrance?.session || null;
+            this.state = this.computeEnvironment(Date.now()).state;
             this.state.state_version = previousStateVersion + 1;
+            this.ensureSensorSampling();
             await this.persistRegistryState(new Date(), true);
             if (this.connected) await this.publishTelemetry(false);
             return this.state;
@@ -430,6 +471,10 @@ export class DeviceRuntime {
                 || patch.instances?.[this.camera.recordingInstanceId]
             )) {
                 throw new Error('Camera and recording state are reported by the virtual camera firmware; use the webcam controls');
+            }
+            const owned = findModelOwnedPatch(product, patch);
+            if (owned) {
+                throw new Error(`${owned} is measured by a virtual sensor; change the environment instead (POST /api/devices/:mac/environment)`);
             }
             this.state = reconcileHazardSafetyState(
                 patchDeviceState(this.state, product, patch),
@@ -950,12 +995,7 @@ export class DeviceRuntime {
         this.isPublishing = true;
         try {
             const product = this.product;
-            if (evolve) {
-                this.state = reconcileHazardSafetyState(
-                    evolveState(this.state, product),
-                    product,
-                );
-            }
+            if (evolve) await this.advanceEnvironment(Date.now());
             if (this.irrigationSession) {
                 await this.applyIrrigationTransition(advanceIrrigation(this.state, this.irrigationSession, product), false);
             }
@@ -1071,8 +1111,12 @@ export class DeviceRuntime {
             const irrigation = this.irrigationSession
                 ? irrigationOperation(this.state, this.irrigationSession, product, operation)
                 : null;
+            const incident = irrigation ? null : hazardIncidentOperation(this.state, product, operation);
             if (irrigation) {
                 await this.applyIrrigationTransition(irrigation, false);
+            } else if (incident) {
+                this.state = incident.state;
+                for (const event of incident.events) await this.emitDeviceEvent(event);
             } else if (
                 this.entranceSession
                 && operationInstance?.capability_id === 'door_lock'
@@ -1527,6 +1571,8 @@ export class DeviceRuntime {
             this.irrigationTimer = null;
             void this.serializeStateMutation(async () => {
                 if (this.disposed || !this.irrigationSession) return;
+                // While the pump runs the firmware reads the soil and the tank every second.
+                if (this.pumpRunning()) await this.advanceEnvironment(Date.now());
                 const next = advanceIrrigation(this.state, this.irrigationSession, this.product);
                 next.events.unshift(...this.pendingIrrigationEvents);
                 this.pendingIrrigationEvents = [];
@@ -1538,6 +1584,10 @@ export class DeviceRuntime {
     }
 
     private async applyIrrigationTransition(next: IrrigationTransition, publish = true): Promise<void> {
+        // Water pumped until this instant belongs to the old pump state.
+        if (this.pumpRunning(next.state) !== this.pumpRunning()) {
+            this.environment.step(Date.now(), { pumpRunning: this.pumpRunning() });
+        }
         const changed = next.state.state_version !== this.state.state_version || next.events.length > 0;
         this.state = next.state;
         this.irrigationSession = next.session;
@@ -1719,9 +1769,10 @@ export class DeviceRuntime {
             event_name: draft.event_name,
             data: draft.data,
             occurred_at: occurredAt.toISOString(),
-            device_uptime_ms: Math.max(0, Date.now() - this.bootedAt),
+            device_uptime_ms: Math.max(0, Date.now() - this.environment.bootedAt),
             trace_id: crypto.randomUUID(),
         };
+        this.scenario?.onEvent(draft.event_name, draft.data, payload.event_id);
         if (!this.connected) {
             await this.queueDeviceEvent(payload);
             return;
@@ -1877,6 +1928,274 @@ export class DeviceRuntime {
             await this.persistRegistryState(new Date(), true);
             if (this.connected && !this.isPaused) await this.publishTelemetry(false);
         }).catch((error) => this.logger.warn({ err: error }, 'Failed to publish virtual camera state'));
+    }
+
+    // ── Environment model and virtual sensors (environment/home-model.ts) ──
+
+    private pumpRunning(state: DeviceState = this.state): boolean {
+        const pump = this.product.capability_instances.find(instance => instance.capability_id === 'irrigation_pump');
+        return pump ? state.instances[pump.instance_id]?.reported.pump_output_state === 'running' : false;
+    }
+
+    /** One firmware sample: physics to [nowMs], readings into a new state, risk and events. */
+    private computeEnvironment(nowMs: number): { state: DeviceState; events: DeviceEventDraft[] } {
+        const usesRain = this.environment.kind === 'roof' || this.environment.kind === 'irrigation';
+        this.environment.step(nowMs, {
+            weatherRaining: usesRain
+                ? getWeatherFeed().rainingNow(this.ownerAccountId, this.environment.region, nowMs)
+                : undefined,
+            pumpRunning: this.pumpRunning(),
+        });
+        const uptime = Math.max(0, Math.floor((nowMs - this.environment.bootedAt) / 1000));
+        const previous = this.state;
+        const next = reconcileHazardSafetyState(
+            evolveState(previous, this.product, this.environment, uptime),
+            this.product,
+            nowMs,
+            this.environment.kind === 'hazard' ? this.environment.hazardInputs(nowMs) : undefined,
+        );
+        return {
+            state: next,
+            events: [...this.environment.takeEvents(), ...hazardTransitionEvents(previous, next, this.product)],
+        };
+    }
+
+    private signature(state: DeviceState): string {
+        return SIGNATURE_PROPERTIES.map(property => Object.values(state.instances)
+            .map(envelope => String(envelope.reported[property] ?? '')).join(',')).join('|');
+    }
+
+    /**
+     * Samples the sensors now; true when the risk, a sensor status or an event
+     * changed, i.e. when the firmware would publish at once.
+     */
+    private async advanceEnvironment(nowMs = Date.now()): Promise<boolean> {
+        const before = this.signature(this.state);
+        const { state, events } = this.computeEnvironment(nowMs);
+        this.state = state;
+        const automaticClose = automaticRainClosePlan(this.product, this.state);
+        if (automaticClose?.shouldMove
+            && this.state.instances[automaticClose.instanceId]?.reported.movement !== 'closing') {
+            this.state = beginRoofMotion(this.state, automaticClose);
+            this.scheduleRoofMotion(automaticClose);
+        }
+        for (const event of events) await this.emitDeviceEvent(event);
+        this.scenario?.onSample(this.state, nowMs);
+        this.ensureSensorSampling();
+        return events.length > 0 || this.signature(this.state) !== before;
+    }
+
+    /**
+     * The firmware's sensor loop: every 2 s while something changes quickly or
+     * a scenario runs, and once at the end of the MQ-2 warm-up; otherwise the
+     * telemetry tick samples (slow climate needs nothing faster).
+     */
+    private ensureSensorSampling(): void {
+        if (this.disposed || this.sensorTimer) return;
+        const now = Date.now();
+        let delay: number | null = null;
+        if (this.scenario?.running || this.environment.needsFastSampling(now)) delay = SENSOR_SAMPLE_MS;
+        else if (this.environment.kind === 'hazard' && now - this.environment.bootedAt < MQ2.warmUpMs) {
+            delay = this.environment.bootedAt + MQ2.warmUpMs - now + 50;
+        }
+        if (delay === null) return;
+        this.sensorTimer = setTimeout(() => {
+            this.sensorTimer = null;
+            void this.serializeStateMutation(async () => {
+                if (this.disposed) return;
+                const changed = await this.advanceEnvironment(Date.now());
+                await this.persistRegistryState(new Date(), false);
+                if (changed && this.connected && !this.isPaused) await this.publishTelemetry(false);
+            }).catch(error => this.logger.warn({ err: error }, 'Virtual sensor sample failed'))
+                .finally(() => this.ensureSensorSampling());
+        }, delay);
+        this.sensorTimer.unref();
+    }
+
+    /** hazard / irrigation / roof / other: which scenarios fit this device. */
+    get environmentKind() {
+        return this.environment.kind;
+    }
+
+    /** The true environment next to the sensors' readings (for the Console). */
+    get environmentSnapshot() {
+        return this.environment.snapshot(Date.now());
+    }
+
+    /** A physical cause from the Console or a scenario step; the device samples and publishes after it. */
+    async applyEnvironmentAction(action: ScenarioAction | { type: 'reset' }): Promise<DeviceState> {
+        return this.serializeStateMutation(async () => {
+            await this.performEnvironmentAction(action);
+            return this.state;
+        });
+    }
+
+    private async performEnvironmentAction(action: ScenarioAction | { type: 'reset' }): Promise<void> {
+        const now = Date.now();
+        // Integrate the past with the old causes before changing them.
+        this.environment.step(now, { pumpRunning: this.pumpRunning() });
+        switch (action.type) {
+            case 'intervene':
+                this.environment.intervene(action.changes as Partial<Interventions>);
+                break;
+            case 'soil':
+                this.environment.setSoilPercent(action.percent);
+                break;
+            case 'tank':
+                this.environment.setTankPercent(action.percent);
+                break;
+            case 'reboot':
+                this.environment.reboot(now);
+                break;
+            case 'reset':
+                this.environment.resetPhysical(now);
+                break;
+            case 'mode': {
+                const policy = this.product.capability_instances.find(instance => (
+                    instance.capability_id === 'irrigation_policy' || instance.capability_id === 'roof_policy'
+                ));
+                if (!policy) throw new Error('This Product has no automatic mode');
+                this.state = patchDeviceState(this.state, this.product, {
+                    instances: { [policy.instance_id]: { reported: { control_mode: action.mode } } },
+                });
+                break;
+            }
+            case 'pump':
+                if (!this.irrigationSession) throw new Error('This virtual device has no irrigation controller');
+                await this.applyIrrigationTransition(
+                    physicalIrrigation(this.state, this.irrigationSession, this.product, action.action), false);
+                break;
+            case 'roof_open': {
+                const cover = this.product.capability_instances.find(instance => instance.capability_id === 'cover_controller');
+                if (!cover) throw new Error('This Product has no roof');
+                const plan = roofMotionPlanForOperation(this.product, { instance_id: cover.instance_id, operation_name: 'open' }, this.state);
+                if (plan?.shouldMove) {
+                    this.state = beginRoofMotion(this.state, plan);
+                    this.scheduleRoofMotion(plan);
+                }
+                break;
+            }
+        }
+        await this.advanceEnvironment(Date.now());
+        if (this.irrigationSession) {
+            await this.applyIrrigationTransition(advanceIrrigation(this.state, this.irrigationSession, this.product), false);
+        }
+        await this.persistRegistryState(new Date(), true);
+        if (this.connected && !this.isPaused) await this.publishTelemetry(false);
+    }
+
+    /** Starts a device scenario (scenarios/catalog.ts), replacing one that runs. */
+    async startScenario(scenarioId: string) {
+        const definition = findScenario(scenarioId);
+        if (!definition) throw new Error('Unknown scenario');
+        if (!scenarioProductMatches(definition, this.environment.kind)) {
+            throw new Error('This scenario is not for this Product');
+        }
+        return this.serializeStateMutation(async () => {
+            this.scenario?.finish(Date.now(), true);
+            await this.performEnvironmentAction({ type: 'reset' });
+            const snapshot = this.environment.snapshot(Date.now()) as ReturnType<DeviceEnvironment['snapshot']> & {
+                kitchen?: { temperature_c: number; humidity: number; sensor_offsets: { temperature_c: number; humidity: number } };
+            };
+            const plan = definition.plan({
+                kitchenTemperatureC: snapshot.kitchen?.temperature_c ?? 26,
+                kitchenHumidity: snapshot.kitchen?.humidity ?? 70,
+                dhtOffsetC: snapshot.kitchen?.sensor_offsets.temperature_c ?? 0,
+                dhtOffsetRh: snapshot.kitchen?.sensor_offsets.humidity ?? 0,
+            });
+            const run = new ScenarioRun(definition, plan, {
+                mac: this.mac,
+                product: this.product,
+                applyScenarioAction: action => this.serializeStateMutation(() => this.performEnvironmentAction(action)),
+            }, finished => this.onScenarioFinished(finished));
+            this.scenario = run;
+            this.lastScenario = run;
+            run.onSample(this.state);
+            run.start();
+            this.ensureSensorSampling();
+            await recordSimulatorEvent({
+                type: 'device.scenario_started',
+                severity: 'info',
+                run_id: this.simulationRunId,
+                mac: this.mac,
+                message: `Scenario "${definition.title}" started`,
+                data: { scenario_id: definition.id, scenario_run_id: run.id, duration_seconds: plan.duration_seconds },
+            }).catch(() => undefined);
+            return run.summary();
+        });
+    }
+
+    stopScenario() {
+        const run = this.scenario;
+        if (!run) return null;
+        run.finish(Date.now(), true);
+        return run.summary();
+    }
+
+    /** The running (or last) scenario; without its chart points for the Console's live poll. */
+    scenarioStatus(withPoints = true) {
+        const run = this.scenario ?? this.lastScenario;
+        if (!run) return null;
+        const summary = run.summary();
+        return withPoints ? summary : { ...summary, points: [], point_count: summary.points.length };
+    }
+
+    private onScenarioFinished(run: ScenarioRun): void {
+        if (this.scenario === run) this.scenario = null;
+        const summary = run.summary();
+        void recordSimulatorEvent({
+            type: 'device.scenario_finished',
+            severity: run.status === 'failed' ? 'warning' : 'info',
+            run_id: this.simulationRunId,
+            mac: this.mac,
+            message: `Scenario "${run.definition.title}" ${run.status}`,
+            data: {
+                scenario_id: run.definition.id,
+                scenario_run_id: run.id,
+                status: run.status,
+                checks: summary.checks.map(check => ({ id: check.id, status: check.status, at_seconds: check.at_seconds })),
+            },
+        }).catch(() => undefined);
+        // The pipeline check: did the backend record the events this device sent?
+        if (run.status !== 'stopped' && this.ownerAccountId && run.eventIds.length > 0) {
+            const timer = setTimeout(() => {
+                void this.verifyScenarioEvents(run).then(result => run.setVerification(result));
+            }, 10_000);
+            timer.unref();
+        }
+    }
+
+    private async verifyScenarioEvents(run: ScenarioRun): Promise<SystemVerification> {
+        const expected = run.eventIds;
+        const base = { checked_at: new Date().toISOString(), events_expected: expected.length };
+        try {
+            const token = this.ownerAccountId ? await accessTokenFor(this.ownerAccountId) : null;
+            if (!token) throw new Error('No session for the device owner');
+            const rows = await apiGateway.deviceEvents(token, this.mac, 100) as Array<Record<string, unknown>>;
+            const byId = new Map(rows.map(row => [String(row.event_id ?? row._id ?? ''), row]));
+            const latencies = expected.flatMap(id => {
+                const row = byId.get(id);
+                if (!row) return [];
+                const received = Date.parse(String(row.received_at ?? ''));
+                const occurred = Date.parse(String(row.occurred_at ?? ''));
+                return Number.isFinite(received) && Number.isFinite(occurred) ? [Math.max(0, received - occurred)] : [];
+            }).sort((a, b) => a - b);
+            const missing = expected.filter(id => !byId.has(id));
+            return {
+                ...base,
+                events_found: expected.length - missing.length,
+                missing,
+                latency_ms: {
+                    median: latencies.length ? latencies[Math.floor(latencies.length / 2)] : null,
+                    max: latencies.length ? latencies[latencies.length - 1] : null,
+                },
+            };
+        } catch (error) {
+            return {
+                ...base, events_found: 0, missing: expected, latency_ms: { median: null, max: null },
+                error: error instanceof Error ? error.message : String(error),
+            };
+        }
     }
 
     async refreshTransportAvailability(): Promise<void> {

@@ -740,3 +740,151 @@ export interface OwnSession {
   expires_at: string
   current: boolean
 }
+
+// ── Environment model and device scenarios (simulator-models.md) ──────────
+
+export type EnvironmentKind = 'hazard' | 'irrigation' | 'roof' | 'other'
+
+export interface EnvironmentInterventions {
+  gasLeakLitresPerMinute?: number
+  ventilation?: 'closed' | 'exhaust'
+  flame?: boolean
+  kitchenTemperature?: { target: number; ratePerMin: number }
+  kitchenHumidity?: { target: number; ratePerMin: number }
+  dhtFault?: boolean
+  mq2Fault?: boolean
+  soilSensorFault?: boolean
+  tankSensorFault?: boolean
+  rain?: boolean
+  wifiRssi?: number
+}
+
+export interface EnvironmentSnapshot {
+  region: 'north' | 'central' | 'south'
+  region_label: string
+  station: string
+  month: number
+  monthly_normals: { mean_c: number; max_c: number; min_c: number; humidity: number }
+  outdoor: { temperature_c: number; humidity: number; raining: boolean; rain_source: 'console' | 'gateway' | 'unknown' }
+  wifi: { mean_dbm: number; reported_dbm: number | boolean | string | undefined }
+  interventions: EnvironmentInterventions
+  fast_sampling: boolean
+  kitchen?: {
+    temperature_c: number
+    humidity: number
+    gas_percent_lel: number
+    gas_ppm: number
+    cooking: boolean
+    flame: boolean
+    ventilation_ach: number
+    sensor_offsets: { temperature_c: number; humidity: number }
+  }
+  firmware?: {
+    gasBand: 0 | 1 | 2
+    mq2State: string
+    dhtHealthy: boolean
+    heatHigh: boolean
+    heatRise: boolean
+    humiditySustained: boolean
+  }
+  garden?: {
+    soil_percent: number
+    soil_theta: number
+    depletion_percent: number
+    et0_mm_day: number
+    tank_litres: number
+    tank_percent: number
+  }
+  roof?: { plate_wet: boolean; rain_detected: boolean }
+}
+
+export type EnvironmentAction =
+  | { type: 'intervene'; changes: Record<string, unknown> }
+  | { type: 'soil'; percent: number }
+  | { type: 'tank'; percent: number }
+  | { type: 'reboot' }
+  | { type: 'reset' }
+
+export interface ScenarioChartSeries {
+  capability: string
+  property: string
+  label: string
+  unit: string
+  key?: string
+  thresholds?: Array<{ value: number; label: string }>
+}
+
+export interface ScenarioDescription {
+  id: string
+  product: 'hazard' | 'irrigation' | 'roof' | 'any'
+  title: string
+  summary: string
+  basis: string[]
+  chart: ScenarioChartSeries[]
+  duration_seconds: number
+  steps: Array<{ at_seconds: number; label: string }>
+  checks: Array<{ id: string; label: string; expected_seconds: number | null; deadline_seconds: number; invariant: boolean }>
+}
+
+export interface ScenarioCheckResult {
+  id: string
+  label: string
+  expected_seconds: number | null
+  deadline_seconds: number
+  invariant: boolean
+  status: 'pending' | 'passed' | 'failed'
+  at_seconds: number | null
+  note: string | null
+}
+
+export interface ScenarioStatus {
+  id: string
+  scenario_id: string
+  title: string
+  summary: string
+  basis: string[]
+  mac: string
+  status: 'running' | 'passed' | 'failed' | 'stopped'
+  started_at: string
+  finished_at: string | null
+  elapsed_seconds: number
+  duration_seconds: number
+  steps: Array<{ at_seconds: number; label: string; done: boolean; error?: string }>
+  checks: ScenarioCheckResult[]
+  events: Array<{ event_name: string; data: Record<string, unknown>; at_seconds: number }>
+  chart: Array<ScenarioChartSeries & { key: string }>
+  points: Array<{ t: number; values: Record<string, unknown> }>
+  point_count?: number
+  system: {
+    checked_at: string
+    events_expected: number
+    events_found: number
+    missing: string[]
+    latency_ms: { median: number | null; max: number | null }
+    error?: string
+  } | null
+}
+
+export interface ScenarioBatchSummary {
+  id: string
+  run_id: string
+  scenario_id: string
+  title: string
+  started_at: string
+  spread_seconds: number
+  devices: number
+  stopped: boolean
+  counts: { waiting: number; running: number; passed: number; failed: number; stopped: number; error: number }
+  checks: Array<{
+    id: string
+    label: string
+    expected_seconds: number | null
+    passed: number
+    failed: number
+    pending: number
+    median_seconds: number | null
+    max_seconds: number | null
+  }>
+  system: { events_expected: number; events_found: number; median_latency_ms: number | null }
+  failures: Array<{ mac: string; check: string; note: string | null }>
+}

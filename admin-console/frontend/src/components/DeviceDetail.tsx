@@ -23,6 +23,7 @@ import type {
 import { CapabilityControl } from './device/CapabilityControl'
 import { DeviceTelemetryPanel } from './device/DeviceTelemetryPanel'
 import { EntrancePhysicalWorkbench } from './device/EntrancePhysicalWorkbench'
+import { EnvironmentWorkbench } from './device/EnvironmentWorkbench'
 import { LcdSimulator } from './device/LcdSimulator'
 import { SecurityCameraWorkbench } from './device/SecurityCameraWorkbench'
 import { DevicePairingPanel } from './factory/DevicePairingPanel'
@@ -33,13 +34,14 @@ import {
   isCameraInstance,
   isHiddenProperty,
   isLcdInstance,
+  isModelOwned,
   mergeDevicePatch,
   patchForProperty,
   propertyLabel,
   readPropertyValue,
 } from './device/device-utils'
 
-type DeviceTab = 'controls' | 'data' | 'pairing' | 'technical'
+type DeviceTab = 'controls' | 'environment' | 'data' | 'pairing' | 'technical'
 
 export function DeviceDetail({
   mac,
@@ -315,6 +317,7 @@ export function DeviceDetail({
 
       <nav aria-label="Nội dung thiết bị" className="detail-tabs">
         <DetailTab active={tab === 'controls'} label="Điều khiển" onClick={() => setTab('controls')} />
+        <DetailTab active={tab === 'environment'} label="Môi trường & kịch bản" onClick={() => setTab('environment')} />
         <DetailTab
           active={tab === 'data'}
           label="Dữ liệu & lịch sử"
@@ -337,7 +340,16 @@ export function DeviceDetail({
           onPatch={applyPatch}
           onSirenAction={runPhysicalSiren}
           onPumpAction={runPhysicalPump}
+          onOpenEnvironment={() => setTab('environment')}
           virtualHardware={payload.virtual_hardware}
+        />
+      )}
+
+      {tab === 'environment' && (
+        <EnvironmentWorkbench
+          device={device}
+          instances={product.capability_instances}
+          onStateChanged={() => window.setTimeout(() => void refreshLive(), 300)}
         />
       )}
 
@@ -390,9 +402,11 @@ function PhysicalWorkbench({
   onPatch,
   onSirenAction,
   onPumpAction,
+  onOpenEnvironment,
 }: {
   acting: string
   onPumpAction: (action: 'start' | 'stop') => Promise<void>
+  onOpenEnvironment: () => void
   device: SimulatedDevice
   instances: CapabilityInstance[]
   virtualHardware: DeviceDetailPayload['virtual_hardware']
@@ -440,7 +454,7 @@ function PhysicalWorkbench({
           <WifiSignalControl
             device={device}
             instance={diagnostics}
-            onPatch={onPatch}
+            onOpenEnvironment={onOpenEnvironment}
             property={wifiRssi}
           />
         ) : null}
@@ -460,7 +474,7 @@ function PhysicalWorkbench({
           <WifiSignalControl
             device={device}
             instance={diagnostics}
-            onPatch={onPatch}
+            onOpenEnvironment={onOpenEnvironment}
             property={wifiRssi}
           />
         ) : null}
@@ -474,13 +488,13 @@ function PhysicalWorkbench({
         acting={acting}
         device={device}
         instances={ordered}
-        onPatch={onPatch}
+        onOpenEnvironment={onOpenEnvironment}
         onSirenAction={onSirenAction}
         wifiControl={diagnostics && wifiRssi ? (
           <WifiSignalControl
             device={device}
             instance={diagnostics}
-            onPatch={onPatch}
+            onOpenEnvironment={onOpenEnvironment}
             property={wifiRssi}
           />
         ) : null}
@@ -503,7 +517,7 @@ function PhysicalWorkbench({
           <WifiSignalControl
             device={device}
             instance={diagnostics}
-            onPatch={onPatch}
+            onOpenEnvironment={onOpenEnvironment}
             property={wifiRssi}
           />
         )}
@@ -531,6 +545,7 @@ function PhysicalWorkbench({
               device={device}
               instance={instance}
               key={instance.instance_id}
+              onOpenEnvironment={onOpenEnvironment}
               onPatch={onPatch}
             />
           ))}
@@ -655,14 +670,14 @@ function HazardPhysicalWorkbench({
   acting,
   device,
   instances,
-  onPatch,
+  onOpenEnvironment,
   onSirenAction,
   wifiControl,
 }: {
   acting: string
   device: SimulatedDevice
   instances: CapabilityInstance[]
-  onPatch: (patch: DeviceStatePatch) => Promise<void>
+  onOpenEnvironment: () => void
   onSirenAction: (
     action: 'test_siren' | 'mute_siren' | 'resume_siren',
     durationSeconds?: number,
@@ -717,24 +732,23 @@ function HazardPhysicalWorkbench({
       <header className="work-panel__heading work-panel__heading--page">
         <div>
           <h3>Cảm biến an toàn</h3>
-          <p>Điều chỉnh tín hiệu vật lý để kiểm tra cảnh báo; state mới sẽ được publish qua MQTT khi thiết bị trực tuyến.</p>
+          <p>Số đo do mô hình môi trường của bếp và cảm biến ảo (DHT11, MQ-2, cảm biến lửa) sinh ra. Muốn thử cảnh báo, tạo nguyên nhân thật ở tab Môi trường &amp; kịch bản.</p>
         </div>
         <span className="state-version">State v{device.state_snapshot?.state_version ?? 0}</span>
       </header>
 
       {wifiControl}
 
-      <div className="hazard-sensor-grid">
+      <dl className="hazard-sensor-grid hazard-sensor-grid--readings">
         {sensorControls.map(({ instance, property }) => (
-          <section className="hazard-sensor-card" key={`${instance.instance_id}:${property.id}`}>
-            <CapabilityControl
-              disabled={false}
-              onCommit={(value) => onPatch(patchForProperty(instance.instance_id, property, value))}
-              property={property}
-              value={readPropertyValue(device.state_snapshot, instance.instance_id, property)}
-            />
-          </section>
+          <div className="hazard-sensor-card" key={`${instance.instance_id}:${property.id}`}>
+            <dt>{propertyLabel(property)}</dt>
+            <dd>{formatValue(readPropertyValue(device.state_snapshot, instance.instance_id, property), property)}</dd>
+          </div>
         ))}
+      </dl>
+      <div className="run-row__actions">
+        <button className="button button--quiet button--compact" onClick={onOpenEnvironment} type="button">Tạo rò gas, lửa, nóng… (Môi trường &amp; kịch bản)</button>
       </div>
 
       <section className={`hazard-siren-panel hazard-siren-panel--${audibleState}`}>
@@ -812,12 +826,12 @@ function WifiSignalControl({
   device,
   instance,
   property,
-  onPatch,
+  onOpenEnvironment,
 }: {
   device: SimulatedDevice
   instance: CapabilityInstance
   property: CapabilityInstance['properties'][number]
-  onPatch: (patch: DeviceStatePatch) => Promise<void>
+  onOpenEnvironment: () => void
 }) {
   const value = readPropertyValue(
     device.state_snapshot,
@@ -844,16 +858,16 @@ function WifiSignalControl({
       <header>
         <div>
           <h4>Kết nối Wi-Fi</h4>
-          <p>Đặt mức RSSI để thử cảnh báo kết nối; khi tự gửi telemetry, tín hiệu tiếp tục dao động nhẹ quanh giá trị hiện tại.</p>
+          <p>
+            {Number.isFinite(numericValue) ? `${numericValue} dBm` : '—'} · mức theo khoảng cách tới router (ITU-R P.1238), dao động nhẹ
+            khi có người đi lại. Thử tín hiệu yếu ở tab Môi trường &amp; kịch bản.
+          </p>
         </div>
         <strong>{quality}</strong>
       </header>
-      <CapabilityControl
-        disabled={false}
-        onCommit={(next) => onPatch(patchForProperty(instance.instance_id, property, next))}
-        property={{ ...property, default: -60 }}
-        value={value}
-      />
+      <div className="run-row__actions">
+        <button className="button button--quiet button--compact" onClick={onOpenEnvironment} type="button">Đổi mức Wi-Fi</button>
+      </div>
     </section>
   )
 }
@@ -878,21 +892,25 @@ function formatMuteDeadline(value: unknown) {
 function CapabilitySection({
   device,
   instance,
+  onOpenEnvironment,
   onPatch,
 }: {
   device: SimulatedDevice
   instance: CapabilityInstance
+  onOpenEnvironment: () => void
   onPatch: (patch: DeviceStatePatch) => Promise<void>
 }) {
-  const editable = instance.properties.filter((property) => (
+  const visible = instance.properties.filter((property) => (
     property.channel !== 'desired' && !isHiddenProperty(property)
   ))
+  const measured = visible.filter((property) => isModelOwned(instance.capability_id, property.id))
+  const editable = visible.filter((property) => !isModelOwned(instance.capability_id, property.id))
   const desired = instance.properties.filter((property) => (
     property.channel === 'desired' && !isHiddenProperty(property)
   ))
-  const eventOnly = editable.length === 0 && instance.events.length > 0
+  const eventOnly = editable.length === 0 && measured.length === 0 && instance.events.length > 0
 
-  if (editable.length === 0 && desired.length === 0 && !eventOnly) return null
+  if (editable.length === 0 && measured.length === 0 && desired.length === 0 && !eventOnly) return null
 
   return (
     <section className="capability-section">
@@ -903,6 +921,22 @@ function CapabilitySection({
         </div>
         <code>{instance.instance_id}</code>
       </header>
+
+      {measured.length > 0 && (
+        <>
+          <dl className="desired-state">
+            {measured.map((property) => (
+              <div key={property.id}>
+                <dt>Cảm biến đo · {propertyLabel(property)}</dt>
+                <dd>{formatValue(readPropertyValue(device.state_snapshot, instance.instance_id, property), property)}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="run-row__actions">
+            <button className="button button--quiet button--compact" onClick={onOpenEnvironment} type="button">Đổi môi trường (mưa, đất, bể…)</button>
+          </div>
+        </>
+      )}
 
       {editable.length > 0 && (
         <div className="capability-controls">

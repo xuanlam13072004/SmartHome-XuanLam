@@ -6,6 +6,7 @@ import { readError } from '../format'
 import { LiveBoard, type OverviewSample } from './LiveBoard'
 import { ProbePanel } from './ProbePanel'
 import { RunsTable } from './RunsTable'
+import { ScenarioBatchPanel } from './ScenarioBatchPanel'
 import { ScenarioForm } from './ScenarioForm'
 
 const HISTORY = 60
@@ -133,6 +134,8 @@ export function LoadTestPage({
           runs={runs}
         />
       </div>
+
+      <ScenarioBatchPanel runs={runs} />
 
       <ProbePanel />
     </section>
