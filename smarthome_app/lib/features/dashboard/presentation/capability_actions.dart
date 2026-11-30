@@ -6,7 +6,6 @@ import '../../../core/widgets/widgets.dart';
 import '../../../domain/models/device_model.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../models/capability_model.dart';
-import '../models/operation_outcome.dart';
 import '../providers/devices_provider.dart';
 
 /// Runs one device operation the way the catalog asks: a plain call, a yes/no

@@ -65,9 +65,10 @@ tiết: `docs/architecture/door-pin.md`.
   mới `door-pin.test.ts`, trợ lý chờ kết quả cửa, sai PIN, khóa tạm); tsc
   sạch. Simulator 183/183 (mới: kiểm PIN từ xa, envelope). Firmware: state
   machine 10/10 và kiểm proof chạy native (Unity, mbedtls 2.28, envelope niêm
-  phong như Gateway); `main.cpp` chưa build ở đây. App: **chưa chạy được
-  `flutter analyze`/`flutter test` ở đây** (không có Flutter SDK), cần chạy
-  trên máy người dùng.
+  phong như Gateway); `main.cpp` chưa build ở đây. App: `flutter analyze`
+  sạch, `flutter test` 91/91 (chạy trên máy người dùng bằng tác vụ VS Code
+  "Claude: kiểm tra Flutter" trong `.vscode/` — thư mục này không lên git;
+  kết quả ghi ở `smarthome_app/build/claude-check/`).
 
 ## Thay đổi ngày 2026-11-29 (chiều): Simulator đo như thật, có cơ sở khoa học
 
