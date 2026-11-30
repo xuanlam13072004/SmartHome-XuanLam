@@ -6,8 +6,8 @@
  *   GEMINI_API_KEY=... npx tsx scripts/assistant-eval.ts [--delay 4000] [--only 1,5,9] [--out report.json]
  *
  * Exit code 1 when any sentence would run a wrong command. A wrong plan offer,
- * draft or history/weather lookup is counted too, but does not fail the run: the user
- * still has to confirm the first two, and a lookup only reads.
+ * draft, history/weather lookup or reply (reply_has) is counted too, but does not fail
+ * the run: the user still has to confirm the first two, and a lookup only reads.
  */
 import '../test/setup-env';
 import fs from 'node:fs';
@@ -35,7 +35,7 @@ async function main() {
     const gemini = geminiGenerate({ warn: (obj, msg) => console.warn(msg, obj) });
     const rows: Array<Record<string, unknown>> = [];
     const counts: Record<Verdict, number> = {
-        pass: 0, wrong_command: 0, missed: 0, not_asked: 0, wrong_offer: 0, wrong_draft: 0, wrong_history: 0,
+        pass: 0, wrong_command: 0, missed: 0, not_asked: 0, wrong_offer: 0, wrong_draft: 0, wrong_history: 0, wrong_reply: 0,
     };
     let tokens = 0;
     let proposedButDropped = 0;

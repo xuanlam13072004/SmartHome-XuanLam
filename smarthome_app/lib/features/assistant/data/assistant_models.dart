@@ -110,6 +110,7 @@ class AssistantDraft {
     this.trigger,
     this.window,
     this.notify,
+    this.icon = 'play',
   });
 
   final String id;
@@ -117,6 +118,9 @@ class AssistantDraft {
   /// automation (runs by itself) · scene (run by hand)
   final String kind;
   final String name;
+
+  /// The scene icon it will be saved with (scenes/scene_icons.dart).
+  final String icon;
 
   /// "Hằng ngày lúc 22:00", "Khi Mái che: Trạng thái mưa: Có mưa".
   final String? trigger;
@@ -131,6 +135,7 @@ class AssistantDraft {
         id: json['id']?.toString() ?? '',
         kind: json['kind']?.toString() ?? 'scene',
         name: json['name']?.toString() ?? '',
+        icon: json['icon']?.toString() ?? 'play',
         trigger: json['trigger']?.toString(),
         conditions: [for (final item in json['conditions'] as List? ?? const []) item.toString()],
         window: json['window']?.toString(),

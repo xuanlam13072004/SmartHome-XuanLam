@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.smarthome" "\0"
-            VALUE "FileDescription", "smarthome_app" "\0"
+            VALUE "FileDescription", "Ace" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "smarthome_app" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.smarthome. All rights reserved." "\0"
             VALUE "OriginalFilename", "smarthome_app.exe" "\0"
-            VALUE "ProductName", "smarthome_app" "\0"
+            VALUE "ProductName", "Ace" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

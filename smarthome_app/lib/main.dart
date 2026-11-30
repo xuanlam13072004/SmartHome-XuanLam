@@ -38,7 +38,7 @@ class SmartHomeApp extends ConsumerWidget {
     final goRouter = ref.watch(routerProvider);
 
     return MaterialApp.router(
-      title: 'SmartHome XuanLam',
+      title: 'Ace',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,

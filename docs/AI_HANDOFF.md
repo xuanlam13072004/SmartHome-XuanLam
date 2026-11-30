@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-11-30 tối (mục đầu: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-11-30 khuya (mục đầu: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -13,6 +13,30 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 5. Khi test simulator, dùng DB/test data được giới hạn rõ ràng; không để lại user, device, file video hoặc dữ liệu rác trong hệ thống người dùng.
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
+
+## Thay đổi ngày 2026-11-30 (khuya): app và trợ lý tên Ace
+
+- App hiện tên **Ace** (Android `android:label`, iOS `CFBundleDisplayName`/`CFBundleName`,
+  web `manifest.json`/`index.html`, cửa sổ Windows, `MaterialApp.title`, `appName`,
+  màn đăng nhập, màn chờ, Trợ giúp → Giới thiệu). Giữ nguyên mã gói/bundle id, tên
+  DB, topic MQTT, tên thư mục và tên nhà sản xuất "SmartHome XuanLam Ltd." trong catalog.
+- Trợ lý tự giới thiệu là **Ace**, xưng "mình", gọi "bạn" (`prompt.ts` mục TÊN GỌI,
+  `ANSWER_PROMPT`). Người dùng gọi "Ace", "trợ lý" hay không gọi tên đều được; lời gọi
+  (kể cả nhận dạng giọng nói ghi thành "Ây", "Ết", "Ây-xơ") không phải tên thiết bị
+  hay một phần của lệnh. Câu đăng ký giọng nói giữ nguyên.
+- Bộ câu thử 174 câu (+17 câu gọi tên); trường mới `reply_has` (câu trả lời phải có
+  từ đó, sai tính `wrong_reply`, không làm hỏng lượt chạy). Chạy lại bằng
+  `npm run assistant:eval -- --only 84,158,159,…,174` (cần `GEMINI_API_KEY`).
+- Giao diện trợ lý mới theo bản phác người dùng duyệt (artifact "Giao diện trợ lý Ace"):
+  Ace là quả cầu xanh ngọc **có mắt** (`widgets/ace_orb.dart`, 6 trạng thái: sẵn sàng,
+  nghe, nghĩ, nói, xong, chưa được; đứng yên khi máy bật giảm chuyển động), lời chào
+  theo giờ và tên, tình trạng nhà, gợi ý theo thiết bị (`ace_texts.dart`), khung nghe có
+  "Hủy", nút tròn đổi mic ↔ gửi, thẻ lệnh có biểu tượng thiết bị và trạng thái, bản nháp
+  có biểu tượng kịch bản (`draft.icon` từ máy chủ). Nút giữa thanh menu mang đôi mắt Ace.
+  Khi đọc to, "Ace" đọc là "Ây-xơ" (người dùng chọn "ây s"; giọng tiếng Việt không đọc
+  được "s" cuối). Test: `test/assistant_ace_test.dart`; flutter analyze sạch, 106/106 test.
+- Còn lại theo thứ tự đã thống nhất: hẹn giờ một lần, chọn mô hình theo độ khó, sổ tay
+  ghi nhớ, đọc nhanh từng câu, gợi ý chủ động.
 
 ## Thay đổi ngày 2026-11-30 (tối): Hub–Node cho thiết bị quét QR, ngưỡng báo cháy, giới hạn camera
 

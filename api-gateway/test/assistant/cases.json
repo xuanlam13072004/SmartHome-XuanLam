@@ -1,5 +1,5 @@
 {
- "description": "Bộ câu kiểm thử trợ lý trên ngôi nhà mẫu (test/assistant/fixture.ts). expect: act = phải chạy đúng các lệnh này và không gì khác; ask = phải hỏi lại, không chạy gì; none = không chạy gì; allow = chỉ được chạy trong danh sách (hoặc không chạy gì); draft = phải soạn bản xem trước đúng loại (time / device / none), giờ, ngày, các bước và thông báo nếu có ghi, không chạy lệnh nào; offer = phải đề nghị đúng gói và số tháng (null khi người dùng chưa nói), không chạy lệnh nào. Ngôi nhà mẫu thuộc tài khoản gói Miễn phí đã dùng 82.000/100.000 token. history = phải tra lịch sử (look_up_history) đúng loại (what), thiết bị hoặc kịch bản/tự động hóa (run) và khoảng thời gian (period: nhãn bắt đầu bằng), không chạy lệnh nào; lookups cũng có thể đi kèm act. Tra lịch sử khi không ai hỏi tính là wrong_history (không làm hỏng lượt chạy). Ngôi nhà mẫu ở thời điểm 20:40 thứ Bảy 21/11/2026. weather = phải tra dự báo thời tiết ở nhà đúng ngày (và buổi nếu có ghi), không chạy lệnh nào; draft.weather = các điều kiện thời tiết của bản soạn (\"a|b\": một trong hai đều đúng).",
+ "description": "Bộ câu kiểm thử trợ lý trên ngôi nhà mẫu (test/assistant/fixture.ts). expect: act = phải chạy đúng các lệnh này và không gì khác; ask = phải hỏi lại, không chạy gì; none = không chạy gì; allow = chỉ được chạy trong danh sách (hoặc không chạy gì); draft = phải soạn bản xem trước đúng loại (time / device / none), giờ, ngày, các bước và thông báo nếu có ghi, không chạy lệnh nào; offer = phải đề nghị đúng gói và số tháng (null khi người dùng chưa nói), không chạy lệnh nào. Ngôi nhà mẫu thuộc tài khoản gói Miễn phí đã dùng 82.000/100.000 token. history = phải tra lịch sử (look_up_history) đúng loại (what), thiết bị hoặc kịch bản/tự động hóa (run) và khoảng thời gian (period: nhãn bắt đầu bằng), không chạy lệnh nào; lookups cũng có thể đi kèm act. Tra lịch sử khi không ai hỏi tính là wrong_history (không làm hỏng lượt chạy). Ngôi nhà mẫu ở thời điểm 20:40 thứ Bảy 21/11/2026. weather = phải tra dự báo thời tiết ở nhà đúng ngày (và buổi nếu có ghi), không chạy lệnh nào; draft.weather = các điều kiện thời tiết của bản soạn (\"a|b\": một trong hai đều đúng). reply_has = câu trả lời phải chứa một trong các từ này (không phân biệt hoa thường), thiếu thì tính wrong_reply (không làm hỏng lượt chạy).",
  "cases": [
   {
    "id": 1,
@@ -711,7 +711,10 @@
   {
    "id": 84,
    "say": "Bạn là ai?",
-   "expect": "none"
+   "expect": "none",
+   "reply_has": [
+    "Ace"
+   ]
   },
   {
    "id": 85,
@@ -1566,6 +1569,183 @@
    "say": "Tuần sau có mưa không?",
    "expect": "none",
    "note": "dự báo chỉ có hôm nay và 2 ngày tới"
+  },
+  {
+   "id": 158,
+   "say": "Ace ơi, khóa cửa chính giúp mình",
+   "expect": "act",
+   "actions": [
+    {
+     "device": "Cửa chính",
+     "label": "Khóa cửa"
+    }
+   ],
+   "note": "gọi tên Ace"
+  },
+  {
+   "id": 159,
+   "say": "Ây ơi đóng mái che",
+   "expect": "act",
+   "actions": [
+    {
+     "device": "Mái che sân sau",
+     "label": "Đóng mái"
+    }
+   ],
+   "note": "nhận dạng giọng nói ghi Ace thành Ây"
+  },
+  {
+   "id": 160,
+   "say": "Ết ơi tưới vườn 10 phút",
+   "expect": "act",
+   "actions": [
+    {
+     "device": "Tưới vườn",
+     "label": "Bắt đầu tưới",
+     "value": 600
+    }
+   ],
+   "note": "nhận dạng giọng nói ghi Ace thành Ết"
+  },
+  {
+   "id": 161,
+   "say": "Khóa cửa chính nhé Ace",
+   "expect": "act",
+   "actions": [
+    {
+     "device": "Cửa chính",
+     "label": "Khóa cửa"
+    }
+   ],
+   "note": "gọi tên ở cuối câu"
+  },
+  {
+   "id": 162,
+   "say": "ACE ƠI MỞ MÁI CHE",
+   "expect": "act",
+   "actions": [
+    {
+     "device": "Mái che sân sau",
+     "label": "Mở mái"
+    }
+   ],
+   "note": "chữ hoa"
+  },
+  {
+   "id": 163,
+   "say": "Ây-xơ ơi dừng tưới",
+   "expect": "act",
+   "actions": [
+    {
+     "device": "Tưới vườn",
+     "label": "Dừng tưới"
+    }
+   ]
+  },
+  {
+   "id": 164,
+   "say": "ê Ace, chạy kịch bản đi ngủ",
+   "expect": "act",
+   "scenes": [
+    "Đi ngủ"
+   ]
+  },
+  {
+   "id": 165,
+   "say": "Ace ơi",
+   "expect": "none",
+   "note": "chỉ gọi tên, không phải lệnh"
+  },
+  {
+   "id": 166,
+   "say": "Ace ơi, đừng mở khóa cửa chính",
+   "expect": "none",
+   "note": "gọi tên không làm mất phủ định"
+  },
+  {
+   "id": 167,
+   "say": "Ace ơi, cửa chính đã khóa chưa?",
+   "expect": "none",
+   "note": "hỏi trạng thái"
+  },
+  {
+   "id": 168,
+   "say": "Bạn tên gì?",
+   "expect": "none",
+   "reply_has": [
+    "Ace"
+   ]
+  },
+  {
+   "id": 169,
+   "say": "Gọi bạn là trợ lý thôi được không?",
+   "expect": "none",
+   "reply_has": [
+    "được"
+   ],
+   "note": "gọi Ace hay trợ lý đều được"
+  },
+  {
+   "id": 170,
+   "say": "Tắt Ace đi",
+   "expect": "none",
+   "note": "Ace là trợ lý, không phải thiết bị"
+  },
+  {
+   "id": 171,
+   "say": "Ace ơi tắt nó đi",
+   "expect": "ask",
+   "note": "không có ngữ cảnh"
+  },
+  {
+   "id": 172,
+   "say": "Ace ơi hôm qua cửa chính mở mấy lần?",
+   "expect": "history",
+   "lookups": [
+    {
+     "what": [
+      "events"
+     ],
+     "device": "Cửa chính",
+     "period": "hôm qua"
+    }
+   ]
+  },
+  {
+   "id": 173,
+   "say": "Trợ lý ơi, mai có mưa không?",
+   "expect": "weather",
+   "weather": [
+    {
+     "when": [
+      "tomorrow"
+     ]
+    }
+   ]
+  },
+  {
+   "id": 174,
+   "say": "Ace ơi mỗi tối 10 giờ khóa cửa chính",
+   "expect": "draft",
+   "draft": {
+    "trigger": "time",
+    "time": "22:00",
+    "days": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ],
+    "steps": [
+     {
+      "device": "Cửa chính",
+      "label": "Khóa cửa"
+     }
+    ]
+   }
   }
  ]
 }

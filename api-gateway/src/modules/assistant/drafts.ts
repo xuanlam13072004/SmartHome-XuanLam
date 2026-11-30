@@ -178,6 +178,8 @@ export interface DraftView {
     id: string;
     kind: 'automation' | 'scene';
     name: string;
+    /** The scene icon it will be saved with (the app shows it on the card). */
+    icon: SceneIcon;
     trigger: string | null;
     conditions: string[];
     window: string | null;
@@ -207,6 +209,7 @@ export function draftView(id: string, draft: AutomationDraft): DraftView {
         id,
         kind: trigger ? 'automation' : 'scene',
         name: draft.name,
+        icon: draft.icon,
         trigger: !trigger ? null
             : trigger.kind === 'time' ? `${daysLabel(trigger.days)} lúc ${trigger.time}`
                 : trigger.kind === 'state' ? `Khi ${comparisonText(trigger)}`

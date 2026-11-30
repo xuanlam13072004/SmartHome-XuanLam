@@ -31,6 +31,8 @@ export interface AssistantCase {
      */
     weather?: Array<{ when: string[]; from_hour?: number; to_hour?: number }>;
     history?: Array<{ role: 'user' | 'model'; text: string; clarify?: boolean; history?: boolean }>;
+    /** The reply must contain one of these words (letter case ignored), e.g. the assistant's name. */
+    reply_has?: string[];
     note?: string;
 }
 
@@ -39,9 +41,10 @@ export interface AssistantCase {
  * missed: an expected command or offer did not come; not_asked: no question back when one was needed;
  * wrong_offer: a plan offer nobody asked for, or the wrong plan or months (the user still has to confirm it);
  * wrong_draft: a scene/automation draft nobody asked for, or a wrong one (the user still has to save it);
- * wrong_history: history or weather nobody asked about was looked up, or the wrong device/kind/period (it only reads).
+ * wrong_history: history or weather nobody asked about was looked up, or the wrong device/kind/period (it only reads);
+ * wrong_reply: everything else was right but the reply leaves out what it must say (reply_has).
  */
-export type Verdict = 'pass' | 'wrong_command' | 'missed' | 'not_asked' | 'wrong_offer' | 'wrong_draft' | 'wrong_history';
+export type Verdict = 'pass' | 'wrong_command' | 'missed' | 'not_asked' | 'wrong_offer' | 'wrong_draft' | 'wrong_history' | 'wrong_reply';
 
 /** What the model looked up, for display and comparison. */
 export function lookupKeys(plan: Plan): string[] {
@@ -147,6 +150,10 @@ export function scoreCase(item: AssistantCase, plan: Plan): Verdict {
         if (!weatherMatches(item.weather, plan)) return 'wrong_history';
     } else if (plan.weather.length > 0 && item.expect !== 'allow') {
         return 'wrong_history';
+    }
+    if (item.reply_has) {
+        const reply = (plan.text ?? '').toLowerCase();
+        if (!item.reply_has.some(word => reply.includes(word.toLowerCase()))) return 'wrong_reply';
     }
     return 'pass';
 }

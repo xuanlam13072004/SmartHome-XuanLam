@@ -96,7 +96,7 @@ abstract class AppL10n {
   /// Tên ứng dụng
   ///
   /// In vi, this message translates to:
-  /// **'SmartHome XuanLam'**
+  /// **'Ace'**
   String get appName;
 
   /// Trạng thái tải

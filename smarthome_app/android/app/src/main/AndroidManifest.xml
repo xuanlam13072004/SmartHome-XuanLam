@@ -9,7 +9,7 @@
     <!-- usesCleartextTraffic: the development backend (API, camera video) is plain
          HTTP on the local network. Remove it once the server is served over HTTPS. -->
     <application
-        android:label="SmartHome"
+        android:label="Ace"
         android:usesCleartextTraffic="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

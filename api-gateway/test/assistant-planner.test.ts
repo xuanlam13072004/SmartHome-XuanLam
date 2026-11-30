@@ -209,6 +209,7 @@ test('drafts: time, state and event triggers, steps, and every part checked', as
     assert.deepEqual(morning.actions, [], 'a draft runs nothing');
     const view = draftView('d1', morning.draft!);
     assert.equal(view.kind, 'automation');
+    assert.equal(view.icon, 'water');
     assert.equal(view.trigger, 'Hằng ngày lúc 06:00');
     assert.equal(view.steps[0].label, 'Bắt đầu tưới · Tưới vườn (10 phút)');
     assert.equal(draftReply(view),

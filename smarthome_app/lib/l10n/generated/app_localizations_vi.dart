@@ -7,7 +7,7 @@ class AppL10nVi extends AppL10n {
   AppL10nVi([String locale = 'vi']) : super(locale);
 
   @override
-  String get appName => 'SmartHome XuanLam';
+  String get appName => 'Ace';
 
   @override
   String get loading => 'Đang tải...';

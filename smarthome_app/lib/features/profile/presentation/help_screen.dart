@@ -42,7 +42,7 @@ class HelpScreen extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('SmartHome XuanLam', style: context.textTheme.titleMedium),
+                      Text('Ace', style: context.textTheme.titleMedium),
                       Text(
                         'Phiên bản ${AppConfig.appVersion}',
                         style: context.textTheme.bodySmall?.copyWith(

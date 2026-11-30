@@ -41,7 +41,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
             ),
             const SizedBox(height: AppSpacing.md),
             Text(
-              'SmartHome',
+              'Ace',
               style: context.textTheme.headlineMedium?.copyWith(
                 fontWeight: FontWeight.bold,
                 color: context.colorScheme.primary,

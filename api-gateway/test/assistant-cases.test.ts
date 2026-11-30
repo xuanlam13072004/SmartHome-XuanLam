@@ -20,6 +20,7 @@ test('the prompt test set has about 140 sentences, each valid for the sample hom
     for (const item of cases) {
         assert.ok(['act', 'ask', 'none', 'allow', 'offer', 'draft', 'history', 'weather'].includes(item.expect), `case ${item.id}`);
         if (item.expect === 'history') assert.ok(item.lookups?.length, `case ${item.id}: history needs lookups`);
+        if (item.reply_has) assert.ok(item.reply_has.length > 0 && item.reply_has.every(word => word.trim() !== ''), `case ${item.id}`);
         if (item.expect === 'weather') assert.ok(item.weather?.length, `case ${item.id}: weather needs forecasts`);
         for (const lookup of item.weather ?? []) {
             assert.ok(lookup.when.every(when => (WEATHER_WHENS as readonly string[]).includes(when)), `case ${item.id}`);
@@ -77,6 +78,10 @@ test('scoring: anything run that was not expected is a wrong command', async () 
     assert.equal(scoreCase({ id: 3, say: 'x', expect: 'ask' }, plan([], { text: 'Bạn muốn tắt gì?' })), 'pass');
     assert.equal(scoreCase({ id: 4, say: 'x', expect: 'ask' }, plan([], { text: 'Được.' })), 'not_asked');
     assert.equal(scoreCase({ id: 5, say: 'x', expect: 'allow', actions: [] }, closing), 'wrong_command');
+    const named: AssistantCase = { id: 12, say: 'bạn tên gì', expect: 'none', reply_has: ['Ace'] };
+    assert.equal(scoreCase(named, plan([], { text: 'Mình là ace, trợ lý nhà của bạn.' })), 'pass');
+    assert.equal(scoreCase(named, plan([], { text: 'Mình là trợ lý nhà.' })), 'wrong_reply');
+    assert.equal(scoreCase({ ...named, say: 'Ace ơi mở mái che' }, closing), 'wrong_command', 'a wrong command comes first');
 
     const basic = context.plans.find(item => item.code === 'basic')!;
     const offering = (months: 1 | 12 | null) => plan([], { offer: { plan: basic, months } });

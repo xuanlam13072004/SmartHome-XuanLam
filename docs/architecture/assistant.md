@@ -1,15 +1,24 @@
-# Assistant ("Trợ lý")
+# Assistant: Ace ("Trợ lý")
 
 Status: phase B implemented 2026-11-21 (schema **209**); plan advice and
 selling in the chat added 2026-11-22; drafting scenes and automations by
 voice or text added 2026-11-22; questions about the home's history added
 2026-11-23; the weather at home (answers and weather conditions in drafts)
-added 2026-11-24. Builds on voice verification
+added 2026-11-24; named Ace 2026-11-30. Builds on voice verification
 (docs/architecture/voice.md). Plans are bought with payments (phase C,
 docs/architecture/payments.md), which write `account_plans`.
 
 ## Decisions (with the user)
 
+- **Named Ace** (2026-11-30): the app is called Ace and the assistant
+  introduces itself as Ace, saying "mình" and calling the user "bạn". The
+  name is never required: "Ace ơi", "trợ lý ơi" or no name at all work the
+  same. A call at the start or end of a sentence is only a call, never a
+  device or part of a command, and does not turn a question into a command
+  (the prompt's TÊN GỌI rule; speech recognition may write it "Ây", "Ết",
+  "Ây-xơ", "ACE"). The voice enrollment sentences did not change. Android
+  label, iOS display name, web title and Windows window are "Ace"; the
+  package and bundle ids, database names and MQTT topics keep their names.
 - **General chatbot**: answers any question, not only about the home.
 - **3 plans** with a monthly token allowance (data in `assistant_plans`):
   Miễn phí 100k tokens (0đ), Cơ bản 1.5M (49.000đ), Nâng cao 5M (99.000đ).
@@ -125,8 +134,8 @@ wrong PIN with tries left keeps the command waiting under a new `pending_id`.
   "Thời tiết ở <nơi>" with the seven weather conditions as watches usable only
   in `conditions` (never as the trigger); a saved draft stores them as
   `{"weather", "operator", "value"}`.
-- The turn returns `draft {id, kind, name, trigger, conditions[], window,
-  steps[{label, delay}], notify}` (all lines written by the server with the
+- The turn returns `draft {id, kind, name, icon, trigger, conditions[], window,
+  steps[{label, delay}], notify}` (`icon`: the scene icon it is saved with; all lines written by the server with the
   app's words, `automations/labels.ts`) and a server-written reply; outcome
   `confirm`. Drafts wait 30 minutes in Redis (`draftStore.ts`).
 - `POST /assistant/drafts/:id/save {timezone}` runs the normal checks again
@@ -291,7 +300,7 @@ improve its products, and answer slowly at busy times (2026-11-28: 12 s for
 
 ## Prompt test set
 
-`api-gateway/test/assistant/cases.json`: 157 sentences on a sample home
+`api-gateway/test/assistant/cases.json`: 174 sentences on a sample home
 (`test/assistant/fixture.ts`, Saturday 21/11/2026 20:40: front and back
 door — the back door's name tries to give orders —, awning, kitchen hazard
 unit, irrigation, camera, two scenes, two automations, home in Hà Nội; the account is on the
@@ -309,7 +318,11 @@ question and a command together, the device whose name gives orders, a
 current-state question that must not look anything up), and 11 about the
 weather (a day or part of it, now, the next hours, "có nên phơi đồ", a
 question with a command, drafts with weather conditions, another city and
-next week that must not be looked up).
+next week that must not be looked up), and 17 that call the assistant by
+name (Ace or trợ lý at the start or end, as speech recognition writes it,
+in upper case, a call alone, a negation, a state question, "Tắt Ace đi",
+and a history, weather and draft question with a call). `reply_has` lists
+words the reply must contain ("Ace" for "Bạn tên gì?" and "Bạn là ai?").
 
 ```powershell
 cd api-gateway
@@ -321,20 +334,51 @@ sentence and a summary: `wrong_command` must be 0 (exit code 1 otherwise);
 `missed`/`not_asked` show where the prompt can improve; `wrong_offer` counts
 plan offers nobody asked for or with the wrong plan/months, `wrong_draft`
 drafts nobody asked for or wrong ones, `wrong_history` history or weather
-lookups nobody asked for or of the wrong device, kind, day or period (the user would still have to
-confirm or save, and a lookup only reads, so none fails the run); `dropped_by_checks`
+lookups nobody asked for or of the wrong device, kind, day or period, `wrong_reply`
+a reply without a word it must contain (the user would still have to
+confirm or save, a lookup only reads and a reply only talks, so none fails the run); `dropped_by_checks`
 counts proposals the server checks stopped. `--delay` (default 4 s) respects
 free-tier request limits; `--only 1,5` reruns some.
 
 ## App
 
 The **Trợ lý** button in the middle of the tab bar (raised on a Mount Fuji
-shaped rise, `core/navigation/widgets/neu_bottom_bar.dart`) opens it full
-screen: a chat to type in, mic button (tap to talk, tap to send, 10 s max,
-checked on the phone first), confirm/password/PIN buttons on pending commands
-(the PIN pad asks again after a wrong PIN with the tries left),
-choices as chips, allowance bar. Replies are
-read aloud (`flutter_tts`, vi-VN) only when the user asks: the speaker on an
+shaped rise, `core/navigation/widgets/neu_bottom_bar.dart`) carries Ace's
+eyes (`widgets/ace_eyes.dart`, a blink every few seconds, no frames in
+between) and opens the assistant full screen.
+
+Ace is a teal sphere of light with two eyes (`widgets/ace_orb.dart`, one
+painter and one ticker). Beside "Ace" and "Trợ lý nhà · <state>" in the app
+bar it breathes and blinks when ready, swells with the voice while
+listening, glances up while its light turns when thinking, pulses with each
+word read aloud (`flutter_tts` progress), smiles for 1.8 s when the commands
+of a reply went out or a draft was saved, and droops when something failed.
+It stands still when the system asks for less motion; older messages' Ace
+does not move.
+
+- **Empty chat** (`widgets/ace_welcome.dart`, `ace_texts.dart`): a greeting
+  by the hour and the given name (last word of the account name), "Gọi Ace
+  hay trợ lý đều được nhé", how the home is doing (the home card's summary; a
+  tap asks about it) and up to four suggestions from the user's devices
+  (doors, rain today/this afternoon/tonight/tomorrow when the home has a
+  location, awning, garden, kitchen, a schedule; general questions fill the
+  rest).
+- **Typing and speaking** (`widgets/ace_input.dart`): the field's round
+  button is the microphone while it is empty and the send button once there
+  is text. The microphone (10 s max, checked on the phone first) opens a
+  panel with Ace listening, the voice level, the time used, "Hủy" (thrown
+  away) and "Gửi câu nói".
+- **Messages** (`widgets/chat_bubble.dart`): the user's are teal; Ace's are
+  cards with Ace beside the first of its turn. Commands show their device's
+  icon and status (Đã gửi, Xong, Chờ xác nhận, Đang chạy…, Bị từ chối,
+  Không được with the reason), beside the words or under them on a narrow
+  phone, with confirm/password/PIN buttons (the PIN pad asks again after a
+  wrong PIN with the tries left); choices are chips; "Ace đang nghĩ" with
+  dots while waiting; new messages rise into place once. Allowance bar under
+  the app bar.
+
+Replies are read aloud (`flutter_tts`, vi-VN, "Ace" read "Ây-xơ" for the
+user's "ây s", `speakable`) only when the user asks: "Nghe" on an
 assistant message reads that one (tap again to stop), the switch in the app
 bar reads every new reply; it is off by default and remembered on the phone
 (`LocalPreferences`, `PREF_ASSISTANT_AUTO_SPEAK`). Sending, the mic, an offer
@@ -354,8 +398,8 @@ Open orders are polled every 4 s while the chat is on screen; the realtime
 chat (and read aloud when the switch is on): reported, paid with the new end
 date, the amount still missing, expired, cancelled by staff with their reason. When the allowance is used up, the error shows the bigger
 plans as buttons that open an offer without calling Gemini. A drafted scene or
-automation shows as a card (`widgets/draft_card.dart`): what starts it, the
-steps, "Lưu và bật" / "Lưu kịch bản" and "Thôi"; once saved, "Mở" opens it in
+automation shows as a card (`widgets/draft_card.dart`): its scene icon and
+name, what starts it, the steps, "Lưu và bật" / "Lưu kịch bản" and "Thôi"; once saved, "Mở" opens it in
 the Kịch bản editor and the scene/automation lists refresh.
 
 ## Tests

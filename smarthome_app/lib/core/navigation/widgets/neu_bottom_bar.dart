@@ -19,6 +19,7 @@ class NeuBottomBar extends StatefulWidget {
     required this.centerIcon,
     required this.centerLabel,
     required this.onCenterTap,
+    this.centerChild,
   });
 
   /// The four tabs, left to right ([NeuBottomItem]); two go on each side.
@@ -28,6 +29,9 @@ class NeuBottomBar extends StatefulWidget {
   final IconData centerIcon;
   final String centerLabel;
   final VoidCallback onCenterTap;
+
+  /// Drawn on the button instead of [centerIcon] (Ace's eyes).
+  final Widget? centerChild;
 
   /// The bar under the rise.
   static const double barHeight = 68;
@@ -165,6 +169,7 @@ class _NeuBottomBarState extends State<NeuBottomBar> {
                               child: _CenterButton(
                                 icon: widget.centerIcon,
                                 pressed: _pressed,
+                                child: widget.centerChild,
                               ),
                             ),
                           ),
@@ -185,10 +190,11 @@ class _NeuBottomBarState extends State<NeuBottomBar> {
 /// The round button on the summit: brand teal, lighter at the top left, with
 /// a soft shadow; it sinks a little while pressed.
 class _CenterButton extends StatelessWidget {
-  const _CenterButton({required this.icon, required this.pressed});
+  const _CenterButton({required this.icon, required this.pressed, this.child});
 
   final IconData icon;
   final bool pressed;
+  final Widget? child;
 
   /// Lighter and deeper tints of the brand teal.
   static const Color _tealTop = Color(0xFF5FDCD2);
@@ -219,7 +225,7 @@ class _CenterButton extends StatelessWidget {
             ),
           ],
         ),
-        child: Icon(icon, color: Colors.white, size: 26),
+        child: Center(child: child ?? Icon(icon, color: Colors.white, size: 26)),
       ),
     );
   }
