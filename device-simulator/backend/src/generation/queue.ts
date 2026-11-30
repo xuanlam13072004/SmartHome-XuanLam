@@ -29,6 +29,7 @@ import {
     assignmentFromClaim,
     chooseNetworkCount,
     createNetworkFingerprint,
+    deviceNetworkFingerprint,
     networkIndexForDevice,
 } from '../runtime/topology';
 import { getProduct } from '../catalog/loader';
@@ -716,7 +717,10 @@ export class GenerationQueue {
             assignmentFromClaim(device),
             await ensureAccessPin(device),
             device.irrigation_session,
-            { ownerAccountId: device.simulator_user_id || undefined },
+            {
+                ownerAccountId: device.simulator_user_id || undefined,
+                networkFingerprint: deviceNetworkFingerprint(device),
+            },
         );
         manager.scheduleConnect(runtime);
     }

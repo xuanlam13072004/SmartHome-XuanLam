@@ -308,6 +308,9 @@ async function validateInboundTransport(
         mode,
         owner_id: topology.owner_id,
         network_id: topology.network_id,
+        // Opaque fingerprint of that network (Hub–Node grouping); absent in a
+        // cache written before it was added.
+        network_fingerprint: topology.network_fingerprint || null,
         topology_epoch: topology.topology_epoch,
         hub_mac: transportHubMac || topology.active_hub_mac,
         topic_origin: originMac,

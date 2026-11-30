@@ -92,6 +92,8 @@ export interface ProductCatalog {
     ui_profile?: string;
     ui_profile_version?: number;
     presentation: PresentationMetadata;
+    /** 'hub_node': the device relays through its network's Hub (absent: Wi-Fi only). */
+    connectivity_profiles?: string[];
     capability_instances: CapabilityInstance[];
     local_policies?: Array<Record<string, unknown>>;
     firmware_default_state: DeviceStateSeed;

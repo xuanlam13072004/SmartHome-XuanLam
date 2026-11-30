@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-11-30 (mục đầu: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-11-30 tối (mục đầu: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -13,6 +13,36 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 5. Khi test simulator, dùng DB/test data được giới hạn rõ ràng; không để lại user, device, file video hoặc dữ liệu rác trong hệ thống người dùng.
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
+
+## Thay đổi ngày 2026-11-30 (tối): Hub–Node cho thiết bị quét QR, ngưỡng báo cháy, giới hạn camera
+
+Người dùng chưa làm thiết bị thật: ưu tiên Simulator giống thật để sau này làm phần
+cứng không lệch. Không build/nạp firmware.
+
+- **Hub–Node theo mạng thiết bị báo** (`docs/architecture/README.md`, mục Hub–Node):
+  presence có `network_fingerprint` (sha256 mạng nội bộ, không phải tên Wi-Fi). Trước
+  claim, MQTT Worker giữ `device:reported_network:<MAC>` (7 ngày) và claim dùng nó
+  (ưu tiên: thiết bị báo → client gửi → mạng riêng). Sau claim, báo khác mạng thì
+  Worker phát `device.network.reported`, Topology Coordinator chuyển thiết bị
+  (`moveTopologyMembership`, sự kiện `change.type = 'move'`, không phải unpair).
+  Thiết bị Xưởng của Simulator báo một mạng nhà ảo (`FACTORY_HOME_NETWORK_FINGERPRINT`),
+  nên các thiết bị một tài khoản quét QR gộp một mạng (cái đầu là Hub); thiết bị đã
+  ghép trước đây tự chuyển vào khi chạy lại. Camera và firmware ESP32 chưa có bộ vô
+  tuyến không báo, nên đứng riêng. Unpair xóa giá trị đã báo. Firmware nhận
+  assignment của mạng khác bất kể epoch.
+- **Báo cháy**: firmware tham chiếu `hazard-controller` 2.6.0 dùng đúng ngưỡng của
+  Simulator (`include/hazard_risk.h`: gas 10/20 % LEL trễ 2, ≥ 43 °C trễ 1, +8 °C/60 s,
+  90 %RH liền 10 phút) và đổi MQ-2 ra % LEL (`mq2_sensor.h`, R0 học trong không khí
+  sạch); đồng hồ 64-bit chống tràn `millis()`. Test native 14/14; **chưa build cho
+  ESP32**. Simulator: MQ-2 đang làm nóng thì `gas_level = null` và không xét ngưỡng.
+- **Camera**: máy chủ media giới hạn mảnh live ≤ 4 MB và luồng live ≤ 2 lần bitrate
+  hồ sơ (`FRAGMENT_TOO_LARGE`, `BANDWIDTH_EXCEEDED`); tài liệu camera cập nhật theo
+  trạng thái thật (còn: bước Cloudflare trên tài khoản người dùng, kiểm thử tải).
+- **Test thống kê thiết bị**: FerretDB của bộ test không có `$subtract/$divide/$floor/
+  $avg/$min/$max`; 2 test đó tự bỏ qua kèm lý do (`isFerretDb`), chạy đủ với MongoDB
+  thật (production dùng `mongo:8.0`).
+- Kiểm tra: Gateway 167 qua + 2 bỏ qua (FerretDB), Simulator 186/186, MQTT Worker
+  25/25, media relay 6/6, firmware báo cháy native 14/14, `tsc` Gateway/Simulator/relay sạch.
 
 ## Thay đổi ngày 2026-11-30: mở cửa cần mã PIN, thẻ thiết bị chờ thiết bị trả lời
 
@@ -340,6 +370,7 @@ Không giả định user đã xuất hiện đồng nghĩa toàn bộ device đ
 - Nodes relay qua Hub đang hoạt động; nếu Hub mất lease, Nodes chuyển direct MQTT fallback để dữ liệu không bị unreachable; topology epoch mới hợp lệ đưa chúng về relay.
 - ACK/downlink phải được fence bằng device/network/epoch/route.
 - Backend giữ topology chính thức; runtime ảo mô phỏng việc relay/fallback. Firmware hiện mới có contract/adapter boundary, không được báo relay phần cứng thành công khi adapter vô tuyến chưa được cấu hình.
+- Thiết bị thuộc mạng nào: thiết bị có bộ vô tuyến Hub–Node báo `network_fingerprint` (sha256 mạng nội bộ, không phải tên Wi-Fi) trong presence, kể cả trước khi được nhận; cùng chủ + cùng fingerprint = cùng mạng. Báo khác mạng đang ở thì Gateway chuyển thiết bị sang (`moveTopologyMembership`, sự kiện `change.type = 'move'`). Camera và firmware ESP32 chưa có adapter vô tuyến không báo, nên mỗi cái là Hub của mạng riêng.
 
 ### Firmware cửa chính
 
@@ -351,9 +382,8 @@ Không giả định user đã xuất hiện đồng nghĩa toàn bộ device đ
 
 ## Quyết định camera đã chốt với người dùng (2026-11-04)
 
-Contract chi tiết: `docs/architecture/camera-contract.md` (v0.3, các điểm mở đã chốt). Các mục
-dưới đây là quyết định của người dùng, thay thế phần "Chưa chốt" bên dưới nếu mâu
-thuẫn:
+Contract chi tiết: `docs/architecture/camera-contract.md` (v0.6; trạng thái triển khai ở
+đầu file). Các mục dưới đây là quyết định của người dùng:
 
 - **Một** Product camera riêng `prod_security_camera` (MAC, danh tính broker riêng),
   độc lập với bộ khóa cửa trên app, không tham gia Hub–Node.
@@ -458,10 +488,12 @@ và thêm vào tài khoản; Simulator "sản xuất" được thiết bị tr�
   (`{"type":"smarthome-device","version":1,"mac","secret_key"}`). Màn quét có thêm
   **Dán mã ghép nối** vì trên web camera laptop không quét được tem đang hiện trên
   chính màn hình đó.
-- **Giới hạn đã biết.** Claim từ app không gửi `network_fingerprint`, nên mỗi thiết
-  bị ghép bằng QR là một mạng riêng (không gộp Hub–Node). Muốn gộp cần cơ chế thiết
-  bị/app báo fingerprint mạng Wi-Fi (chưa làm). Thiết bị của lần chạy cũng có tem,
-  nhưng khi tài khoản ảo gỡ thì nó tắt theo lần chạy; thiết bị trắng thì dùng Xưởng.
+- **Hub–Node (từ 2026-11-30).** Thiết bị Xưởng coi như lắp chung một mạng Wi-Fi ảo
+  (`FACTORY_HOME_NETWORK_FINGERPRINT`) và báo nó trong presence ngay khi chờ ghép
+  nối; claim từ app dùng giá trị thiết bị báo, nên các thiết bị một tài khoản quét
+  QR gộp chung một mạng Hub–Node (camera vẫn riêng). Chi tiết: mục Hub–Node trong
+  `docs/architecture/README.md`. Thiết bị của lần chạy cũng có tem, nhưng khi tài
+  khoản ảo gỡ thì nó tắt theo lần chạy; thiết bị trắng thì dùng Xưởng.
 - Env: `FACTORY_TELEMETRY_INTERVAL_SECONDS` (30), `FACTORY_MAX_BATCH_SIZE` (20).
   Test: `device-simulator/backend/test/factory.test.ts`.
 
@@ -505,33 +537,26 @@ backend), gọn còn ít trang. Đã làm:
   CommandPalette, DevicesPage và CSS không còn dùng.
 - Dữ liệu Simulator cũ vẫn tương thích (không cần xóa). Test backend: 132.
 
-## Trạng thái camera: kế hoạch, chưa phải tính năng hoàn tất
+## Trạng thái camera (cập nhật 2026-11-30)
 
-Đây là mục tiêu sắp tới đã được người dùng làm rõ:
+Đã làm xong theo contract v0.6 (chi tiết và mã nguồn: các mục "Bước 1/2/3 + 5" ở
+trên và `docs/architecture/camera-contract.md`):
 
-- Thiết bị thật tự ghi video lên microSD của thiết bị.
-- Thiết bị ảo dùng webcam PC và “SD ảo” trên PC; bật webcam chủ động từ trang chi tiết thiết bị trong Simulator, không tự bật khi tạo device.
-- Simulator sở hữu video ảo và giới hạn **tổng kho Simulator khoảng 10 GB** (không phải mỗi thiết bị). Khi thiếu dung lượng, retention phải dọn các bản ghi cũ đã hoàn tất một cách an toàn.
-- Flutter xem live và xem lại qua API/media session đã xác thực; không truy cập đường dẫn file PC, không mount thư mục Simulator, không phân biệt nguồn thật/ảo và không hiện lời nhắc “bật từ Simulator”.
-- Simulator cũng có thể xem live và playback từ chính kho của nó.
-- Tách bạch dữ liệu quản trị Simulator, dữ liệu hệ thống chính và file video. Video Simulator không được ghi bản sao vào database/app; metadata/index có thể riêng ở Simulator nhưng chỉ mục không thay thế media file gốc.
-- Tắt webcam dừng live nhưng video đã ghi còn xem lại khi Simulator/PC hoạt động. Nếu PC/Simulator dừng thì file vẫn còn nhưng tạm thời không truy cập được.
-- MQTT dùng cho trạng thái/yêu cầu/ACK nhỏ; video truyền qua media transport riêng. Catalog capability `camera_stream` và `door_camera` hiện còn `planned`; API/resource-session hiện có mới là khung phân quyền, chưa phải media server.
+- Camera ảo trong Simulator (webcam/micro của trình duyệt mở trang Simulator trong
+  Admin Console, H.264 + AAC, fMP4 mảnh 2 giây, file 1 phút trên thẻ SD ảo, trần
+  toàn kho 10 GB, ghi vòng, xóa theo thế hệ chủ khi unpair).
+- `media-relay-service`: HLS live dùng chung (tối đa 5 người xem) và xem lại (2 phiên)
+  qua phiên do Gateway cấp (vé chỉ lưu hash, thu hồi ngay khi đóng phiên/unpair);
+  giới hạn mảnh ≤ 4 MB, luồng live ≤ 2 lần bitrate hồ sơ, dừng khi rảnh.
+- App (web và Android): xem trực tiếp, dòng thời gian, xem lại, xóa bản ghi
+  (`camera.recording.manage`). Xem/xóa ghi vào `device_operations` nên có trong lịch
+  sử hoạt động.
+- Kiểm thử đầu-cuối camera ảo + máy chủ media: `media-relay-service/test/camera-e2e.test.ts`.
 
-### Camera cần thiết kế trước khi code
-
-1. Viết contract thiết bị chung: identity, authenticated publish, start/stop live, list recordings, playback range, storage status, heartbeat, lỗi và versioning.
-2. Quyết định media transport/codec sau prototype với đúng ESP32 camera và SD. Webcam browser có thể đưa frame theo một adapter; firmware cần cùng contract media ở boundary. Không ép webcam và ESP32 phải cùng loại thiết bị vật lý, nhưng backend/app chỉ tiêu thụ cùng giao diện giao thức.
-3. Mô phỏng SD bằng thư mục riêng, ví dụ `E:\smarthome_data\device-simulator\media`, được mount bền vững vào Simulator. Một thiết bị ảo không được truy cập media của thiết bị khác.
-4. Lưu chỉ mục bản ghi riêng trong SimulatorDB hoặc để device adapter là source of truth; quyết định phải bảo đảm restart reconciliation. Không đưa file vào MongoDB/PostgreSQL.
-5. API Gateway kiểm tra quyền rồi cấp phiên media thời gian giới hạn; worker/runtime định tuyến yêu cầu tới thiết bị theo contract. Revoke/unpair/expiry phải ngắt phiên đang hoạt động, không chỉ chặn phiên mới.
-6. Xem trực tiếp và xem lại dùng quyền/session scope phù hợp. Đổi chủ không được để chủ mới kế thừa video cũ; cần storage generation/owner boundary và quy tắc xóa/giữ khi unpair.
-7. Simulator UI: chọn webcam, permission, bật/tắt, xem preview, storage gauge `/10 GB`, danh sách/preview bản ghi. Chỉ một device ảo giữ webcam trong giai đoạn đầu.
-8. Flutter: vùng camera live, lịch sử, chọn thời gian, play/pause/seek và trạng thái trung lập (`Camera ngoại tuyến`, `Không có bản ghi`, `Bản ghi không còn khả dụng`).
-9. Chạy quota test với dung lượng nhỏ và fixture tổng hợp, không tạo 10 GB dữ liệu rác. Test restart, file dở, full disk, stale metadata, đọc song song, permission revoke, offline và unpair.
-10. Camera thật/microSD là phase phần cứng riêng: xác định chính xác board, PSRAM, SD bus, pin map, khả năng ghi đồng thời với stream và định dạng. README firmware hiện nói camera còn planned và firmware cửa không tích hợp camera/SD.
-
-**Chưa chốt:** codec/container, segment duration, media transport cuối, chính sách retention theo tuổi ngoài quota, hành vi khi hết dung lượng mà vẫn live, và quy tắc giữ/xóa video khi unpair. AI tiếp theo phải trình bày tradeoff hoặc thử prototype nhỏ trước; không tự coi giả định là quyết định của người dùng.
+Còn lại: các bước một lần trên tài khoản Cloudflare để xem video từ ngoài nhà
+(`docs/cloudflare-tunnel.md`, phần "Làm một lần trên Cloudflare" và "Trên điện
+thoại demo"), kiểm thử tải camera, phần cứng thật (contract mục 12: ESP32-S3 không
+đủ, ứng viên ESP32-P4).
 
 ## Cá nhân, Phòng, Kịch bản (2026-11-09 → 11-13)
 
@@ -564,17 +589,14 @@ backend), gọn còn ít trang. Đã làm:
 - Rà soát regression xuyên Catalog → API/MQTT → Simulator → Flutter cho tưới tiêu, báo động, mái che và cửa.
 - Trước mỗi thay đổi nhỏ, tái hiện bằng test cô lập; chạy đúng test/build của module liên quan. Không tuyên bố pass nếu chưa chạy lại trên code hiện thời.
 
-### Ưu tiên 2 — xây dựng camera theo từng lát dọc
+### Ưu tiên 2 — camera: phần còn lại
 
-1. Contract + hardware feasibility prototype.
-2. Simulator local storage, media index, quota/retention/recovery.
-3. Thiết bị media endpoint và API session/authorization, transport server/proxy nếu cần.
-4. Webcam publisher và playback trong Dashboard Simulator.
-5. Flutter live/playback tiêu thụ cùng API.
-6. Firmware ESP32 camera + SD adapter và kiểm thử phần cứng.
-7. Hardening: auth, TLS, rate/size limits, audit, expiry/revoke, Docker volume/backup, cleanup.
-
-Không mở `door_camera` từ `planned` thành `active` trước khi các tầng tương ứng và test contract đã có; tạo Catalog revision mới và lộ trình tương thích rõ.
+1. Cloudflare Zero Trust một lần (tổ chức Free, quyền đăng ký thiết bị, tuyến riêng
+   `10.250.0.2/32`, Split Tunnels) rồi demo xem camera từ ngoài nhà bằng điện
+   thoại có Cloudflare One Agent.
+2. Kiểm thử tải: nhiều camera ảo phát cùng lúc và đủ 5 người xem mỗi camera; đo
+   CPU/RAM của `media-relay-service` và độ trễ live.
+3. Phần cứng thật làm sau, phải xuất đúng hồ sơ `h264_aac_cmaf_v1`.
 
 ### Mục tiêu dài hạn của dự án
 

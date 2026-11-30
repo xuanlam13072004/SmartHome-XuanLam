@@ -24,13 +24,17 @@ type TopologyPayload = {
     reason?: string;
     network_id: string;
     owner_id: string;
+    /** Absent in events written before it was added. */
+    network_fingerprint?: string;
     active_hub_device_id: string | null;
     active_hub_mac: string | null;
     topology_epoch: number;
     topology_state: 'stable' | 'degraded_direct' | 'electing' | 'empty';
     members: TopologyMember[];
     change: {
-        type: 'claim' | 'unpair' | 'hub_failure' | 'hub_ack';
+        // `move` (Hub–Node): the device left for, or joined from, another
+        // network of the same owner. Unlike `unpair` it keeps its owner.
+        type: 'claim' | 'unpair' | 'move' | 'hub_failure' | 'hub_ack';
         device_id: string;
         mac: string;
         hub_changed: boolean;
@@ -114,6 +118,8 @@ async function applyTopologyCache(
             event_id: event.id,
             network_id: payload.network_id,
             owner_id: payload.owner_id,
+            // MQTT Worker compares a device's reported network with it.
+            network_fingerprint: payload.network_fingerprint,
             device_id: member.device_id,
             mac: member.mac,
             join_rank: member.join_rank,
@@ -330,7 +336,7 @@ export async function synchronizeTopologyCache(
 ) {
     const [networkResult, memberResult, removedResult] = await Promise.all([
         pgPool.query(
-            `SELECT n.id, n.owner_id, n.active_hub_device_id,
+            `SELECT n.id, n.owner_id, n.network_fingerprint, n.active_hub_device_id,
                     n.topology_epoch, n.topology_state, n.updated_at,
                     hub.mac AS active_hub_mac,
                     COALESCE(MAX(outbox.id), 0) AS event_id
@@ -402,6 +408,7 @@ export async function synchronizeTopologyCache(
             topology_updated_at: new Date(network.updated_at).toISOString(),
             network_id: network.id,
             owner_id: network.owner_id,
+            network_fingerprint: network.network_fingerprint,
             active_hub_device_id: network.active_hub_device_id,
             active_hub_mac: network.active_hub_mac,
             topology_epoch: Number(network.topology_epoch),
@@ -421,6 +428,7 @@ export async function synchronizeTopologyCache(
                 event_id: payload.event_id,
                 network_id: payload.network_id,
                 owner_id: payload.owner_id,
+                network_fingerprint: payload.network_fingerprint,
                 device_id: member.device_id,
                 mac: member.mac,
                 join_rank: member.join_rank,

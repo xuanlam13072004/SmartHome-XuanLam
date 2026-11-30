@@ -13,7 +13,9 @@ import {
     claimTopologyMembership,
     removeTopologyMembership,
     resolveNetworkFingerprint,
+    supportsHubNode,
 } from './topologyRepository';
+import { forgetReportedNetwork, readReportedNetwork } from './networkReports';
 import {
     boundOperationResult,
     createToken,
@@ -54,6 +56,9 @@ export async function claimDevice(app: FastifyInstance, input: {
     network_fingerprint?: string;
 }, ownerId: string) {
     const mac = normalizeMac(input.mac);
+    // The local network the device said it is on while waiting to be claimed
+    // (Hub–Node): read before the transaction, it holds no lock.
+    const reportedNetwork = await readReportedNetwork(app.redis, mac, app.log);
     const client = await app.pg.connect();
     let shadowOutboxId = 0;
     let topologyOutboxId = 0;
@@ -104,12 +109,13 @@ export async function claimDevice(app: FastifyInstance, input: {
             name,
             productId: factory.product_id,
             catalogRevision: factory.catalog_revision,
-            // Products without Hub–Node support (for example cameras) always get an
-            // isolated single-member network: they are never elected Hub of other
-            // devices and never relay (camera-contract section 2).
+            // Devices of one owner on one local network share a Hub–Node network.
+            // The device's own report wins (it knows where it is), then the
+            // client's, else a network of its own until it reports one. Products
+            // without Hub–Node (cameras) always get a network of their own.
             networkFingerprint: resolveNetworkFingerprint(
-                (product.connectivity_profiles || []).includes('hub_node')
-                    ? input.network_fingerprint
+                supportsHubNode(product)
+                    ? reportedNetwork ?? input.network_fingerprint
                     : undefined,
                 mac,
             ),
@@ -245,6 +251,9 @@ export async function unpairDevice(app: FastifyInstance, macInput: string, owner
         client.release();
     }
 
+    // Before the device hears it was unpaired: its next report (from the shelf
+    // or its new home) is what a later claim uses.
+    await forgetReportedNetwork(app.redis, mac, app.log);
     await revokeMediaSessions(app.redis, mac, revokedSessionIds)
         .catch(error => app.log.warn({ error, mac }, 'Failed to revoke media sessions on unpair'));
     await dispatchDeviceShadowOutboxEvent(app.pg, app.mongo.db, app.log, shadowOutboxId)

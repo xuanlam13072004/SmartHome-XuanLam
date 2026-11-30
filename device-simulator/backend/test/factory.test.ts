@@ -12,10 +12,16 @@ import {
 } from '../src/factory/pairing';
 import { DeviceRuntime } from '../src/runtime/device-runtime';
 import { RuntimeManager } from '../src/runtime/manager';
-import { parseTopologyAssignment } from '../src/runtime/topology';
+import {
+    deviceNetworkFingerprint,
+    FACTORY_HOME_NETWORK_FINGERPRINT,
+    parseTopologyAssignment,
+} from '../src/runtime/topology';
 
 const { compileCatalog, loadCatalogV2 } = require('../../../shared/catalog-v2');
-const roof = compileCatalog(loadCatalogV2()).product_index.prod_roof_controller as ProductCatalog;
+const productIndex = compileCatalog(loadCatalogV2()).product_index;
+const roof = productIndex.prod_roof_controller as ProductCatalog;
+const camera = productIndex.prod_security_camera as ProductCatalog;
 
 const logger = {
     child: () => logger,
@@ -185,4 +191,76 @@ test('an unpaired factory device is reset to the shelf instead of being retired'
     assert.ok('claimed_at' in reset[1].$unset);
     assert.ok('state_snapshot' in reset[1].$unset);
     assert.equal(await released, mac);
+});
+
+test('factory devices are installed on one virtual home network; run devices keep their own', () => {
+    assert.match(FACTORY_HOME_NETWORK_FINGERPRINT, /^[0-9a-f]{64}$/);
+    assert.equal(deviceNetworkFingerprint({ origin: 'factory', network_fingerprint: '' }), FACTORY_HOME_NETWORK_FINGERPRINT,
+        'records made before the home network existed');
+    const own = 'c'.repeat(64);
+    assert.equal(deviceNetworkFingerprint({ origin: 'run', network_fingerprint: own }), own);
+    assert.equal(deviceNetworkFingerprint({ network_fingerprint: '' }), undefined);
+    assert.equal(deviceNetworkFingerprint({ origin: 'run', network_fingerprint: 'not-a-hash' }), undefined);
+});
+
+/** A device in pairing mode whose broker session and messages are recorded. */
+function pairingDevice(product: ProductCatalog, deviceMac: string) {
+    const published: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const heartbeats: string[] = [];
+    const runtime = new DeviceRuntime(
+        FACTORY_RUN_ID, deviceMac, product, 30000, 0, 0, 0, logger,
+        {
+            isRelayAvailable: () => false,
+            onBrokerUnavailable() {},
+            onBrokerAvailable() {},
+            publishDeviceMessage: async (_device: unknown, kind: string, payload: Record<string, unknown>) => {
+                published.push({ kind, payload });
+            },
+        } as any,
+        undefined, undefined, undefined, undefined,
+        { awaitClaim: true, networkFingerprint: FACTORY_HOME_NETWORK_FINGERPRINT },
+    );
+    Object.assign(runtime as any, {
+        ensureBrokerConnection: async () => {
+            (runtime as any).mqttClient = { connected: true, end: (_force: boolean, _opts: unknown, done: () => void) => done() };
+        },
+        refreshSubscriptions: async () => undefined,
+        updateRuntimeState: async () => undefined,
+        persistRegistryState: async () => undefined,
+        startTelemetry: () => undefined,
+        stopTelemetry: () => undefined,
+        startPresenceHeartbeat: () => { heartbeats.push('start'); },
+        stopPresenceHeartbeat: () => { heartbeats.push('stop'); },
+        flushPendingDeviceEvents: async () => undefined,
+        publishTopologyReadyAck: async () => undefined,
+    });
+    return { runtime, published, heartbeats };
+}
+
+test('a blank Hub–Node device only says which local network it is on until it is claimed', async (t) => {
+    const { runtime, published, heartbeats } = pairingDevice(roof, mac);
+    t.after(() => runtime.dispose().catch(() => undefined));
+
+    await runtime.connect();
+    assert.equal(runtime.connected, false, 'no owner, so not online');
+    assert.deepEqual(published.map(item => [item.kind, item.payload.status]), [['presence', 'online']]);
+    assert.equal(published[0].payload.network_fingerprint, FACTORY_HOME_NETWORK_FINGERPRINT);
+    assert.equal('transport' in published[0].payload, false, 'no assignment, no transport envelope');
+    assert.deepEqual(heartbeats, ['start'], 'the report is repeated while it waits');
+
+    (runtime as any).assignment = claimAssignment;
+    await (runtime as any).reconcileTransport();
+    assert.equal(runtime.connected, true);
+    assert.equal(published.at(-1)?.payload.status, 'online');
+    assert.equal(published.at(-1)?.payload.network_fingerprint, FACTORY_HOME_NETWORK_FINGERPRINT,
+        'owned devices keep reporting it, so a moved device is regrouped');
+});
+
+test('a camera has no Hub–Node radio: it reports no network and stays silent until claimed', async (t) => {
+    const { runtime, published, heartbeats } = pairingDevice(camera, 'AA:00:00:00:00:1F');
+    t.after(() => runtime.dispose().catch(() => undefined));
+
+    await runtime.connect();
+    assert.deepEqual(published, []);
+    assert.deepEqual(heartbeats, ['stop']);
 });

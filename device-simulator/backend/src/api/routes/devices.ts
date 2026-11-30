@@ -19,7 +19,7 @@ import { accessTokenFor } from '../../security/user-session';
 import { getRuntimeManager, type RuntimeManager } from '../../runtime/manager';
 import { decrypt } from '../../security/crypto';
 import { ensureAccessPin } from '../../security/device-pin';
-import { assignmentFromClaim } from '../../runtime/topology';
+import { assignmentFromClaim, deviceNetworkFingerprint } from '../../runtime/topology';
 import { initializeEntranceController } from '../../runtime/entrance-controller';
 import { findModelOwnedPatch } from '../../environment/home-model';
 import { getFactoryService } from '../../factory/service';
@@ -777,7 +777,10 @@ export const getOrCreateRuntime = async (
         assignmentFromClaim(context.device),
         await ensureAccessPin(context.device),
         context.device.irrigation_session,
-        { ownerAccountId: context.device.simulator_user_id || undefined },
+        {
+            ownerAccountId: context.device.simulator_user_id || undefined,
+            networkFingerprint: deviceNetworkFingerprint(context.device),
+        },
     );
 };
 

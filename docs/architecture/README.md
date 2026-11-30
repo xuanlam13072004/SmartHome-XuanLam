@@ -104,10 +104,15 @@ of its sections. Open on this computer (or the LAN), never through the tunnel;
 it reaches the Gateway's /admin API inside Docker with a server-held key:
 [admin.md](admin.md).
 
-## Security camera (proposal)
+## Security camera
 
-Camera Product, media profile, live/playback relay, recording and deletion
-rules: [camera-contract.md](camera-contract.md) (draft, pending approval).
+`prod_security_camera` (virtual first: the Simulator camera uses the browser's
+webcam and microphone, H.264 + AAC in fMP4), recordings on its own (virtual) SD
+card, live and playback as HLS through `media-relay-service` behind sessions
+the Gateway authorizes, deletion rules and limits:
+[camera-contract.md](camera-contract.md) (decided 2026-11-04, implemented;
+remaining: the one-time Cloudflare account steps for viewing from outside, a
+camera load test, real hardware).
 
 ## Hub–Node
 
@@ -118,6 +123,42 @@ publishes a monotonic topology epoch. Nodes normally relay through the active
 Hub. When the Hub lease is unavailable, Nodes use direct MQTT fallback without
 changing Product behavior, then return to relay after a valid newer assignment.
 All downlink and ACK traffic is fenced by target, network, epoch and route.
+
+**Which network a device is in.** A device with a Hub–Node radio reports the
+local network it is on: `network_fingerprint` in `device.presence.v2`, a
+sha256 the device computes from its local network (never the Wi-Fi name,
+password or modem identifiers). Devices of one owner reporting the same
+fingerprint share one network; devices of different owners never do (networks
+are keyed by owner). Never group by account alone: one owner may have several
+houses, and a Hub only reaches Nodes on its own local network.
+
+- **Before the claim** the device has no assignment, so its presence has no
+  `transport`. MQTT Worker keeps the fingerprint
+  (`device:reported_network:<MAC>`, 7 days, only from the device's own topic)
+  and does nothing else (no owner, no online state). The claim uses, in order:
+  the device's report, a `network_fingerprint` sent with the claim (Simulator
+  runs), else a network of its own. So a device scanned from its QR label
+  joins the owner's network for its local network at once.
+- **Once claimed** the device keeps reporting it. MQTT Worker compares it with
+  the network's fingerprint in the topology cache; when they differ it
+  publishes `device.network.reported` (once per device every 30 s), and the
+  Topology Coordinator moves the device (`moveTopologyMembership`): the
+  network it leaves elects its next member as Hub (or empties), the one it
+  joins takes it as the next member (Hub when it has nobody). Both get a new
+  epoch and an outbox event with `change.type = 'move'`, which is not an
+  unpair: owner, shadows and history stay. This covers a device claimed
+  before it was switched on and a device taken to another house. Firmware
+  accepts an assignment of another network whatever its epoch.
+- **Never grouped**: a Product without `hub_node` (the camera) reports no
+  fingerprint and always has a network of its own; so does firmware without a
+  radio adapter (the ESP32 reference firmware today), since a Node it cannot
+  reach would go silent and its commands would fail at the Hub. Each such
+  device is the Hub of its own network.
+- Unpair forgets the reported network; the next claim waits for a new report.
+- Simulator: run devices report the fingerprint they were claimed with;
+  factory devices report one virtual home network
+  (`FACTORY_HOME_NETWORK_FINGERPRINT`), so the devices one account scans from
+  QR labels form one network, like devices of one real house.
 
 Unpair releases the factory claim, removes the membership, elects the next Hub
 when necessary and applies topology/shadow outboxes before returning. It also

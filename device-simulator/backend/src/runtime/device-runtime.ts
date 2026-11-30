@@ -128,6 +128,12 @@ export interface DeviceRuntimeOptions {
     awaitClaim?: boolean;
     /** The virtual user who owns it: their home's climate region and weather. */
     ownerAccountId?: string;
+    /**
+     * The local network the device is on (`deviceNetworkFingerprint`). A
+     * Hub–Node device reports it in presence, before its claim too, so the
+     * backend groups it with the owner's devices on the same network.
+     */
+    networkFingerprint?: string;
 }
 
 /** Reported values whose change makes the firmware publish at once (like its telemetryRequested). */
@@ -179,6 +185,8 @@ export class DeviceRuntime {
     private readonly logger: FastifyBaseLogger;
     private readonly camera: VirtualSecurityCamera | null = null;
     private readonly awaitClaim: boolean;
+    /** Reported only by a Product with Hub–Node (it has the radio to relay). */
+    private readonly networkFingerprint?: string;
 
     constructor(
         private readonly simulationRunId: string,
@@ -197,6 +205,9 @@ export class DeviceRuntime {
         options: DeviceRuntimeOptions = {},
     ) {
         this.awaitClaim = Boolean(options.awaitClaim);
+        this.networkFingerprint = product.connectivity_profiles?.includes('hub_node')
+            ? options.networkFingerprint
+            : undefined;
         this.seq = initialSeq;
         this.logger = logger.child({
             mac,
@@ -774,8 +785,17 @@ export class DeviceRuntime {
 
         if (this.awaitingClaim) {
             this.stopTelemetry();
-            this.stopPresenceHeartbeat();
             await this.updateRuntimeState(this.brokerConnected ? 'awaiting_claim' : 'offline');
+            // No owner yet: the only presence is which local network it is on
+            // (no assignment, so no transport), for the claim to group it.
+            if (this.brokerConnected && this.networkFingerprint) {
+                this.startPresenceHeartbeat();
+                await this.publishPresence('online').catch((error) => {
+                    this.logger.warn({ err: error }, 'Could not report the local network before the claim');
+                });
+            } else {
+                this.stopPresenceHeartbeat();
+            }
             return;
         }
 
@@ -969,6 +989,10 @@ export class DeviceRuntime {
 
     private startPresenceHeartbeat(): void {
         registerPresenceHeartbeat(this.mac, this.simulationRunId, async () => {
+            if (this.awaitingClaim) {
+                if (this.brokerConnected && this.networkFingerprint) await this.publishPresence('heartbeat');
+                return;
+            }
             if (!this.connected) return;
             await this.publishPresence('heartbeat');
         });
@@ -1539,6 +1563,7 @@ export class DeviceRuntime {
             product_id: this.product.product_id,
             catalog_revision: this.product.catalog_revision,
             status,
+            ...(this.networkFingerprint ? { network_fingerprint: this.networkFingerprint } : {}),
             observed_at: new Date().toISOString(),
         });
     }

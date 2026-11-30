@@ -10,6 +10,11 @@ const {
     markTopologyTransportOffline,
 } = require('../services/topologyRuntime');
 const { recordActivity, markDeviceOffline } = require('../services/presenceManager');
+const {
+    rememberReportedNetwork,
+    reportedNetworkFingerprint,
+    requestNetworkMove,
+} = require('../services/networkReports');
 const { REDIS_CHANNELS } = require('../../../shared/constants');
 const {
     extractTopicOrigin,
@@ -171,11 +176,21 @@ async function handleStatusMessage(topic, payload, clients, config, logger) {
             throw new Error('Unsupported presence status');
         }
         const deviceId = status.device_id.trim().toUpperCase();
+        const topicOrigin = extractTopicOrigin(topic);
+        const networkFingerprint = status.status === 'offline'
+            ? null
+            : reportedNetworkFingerprint(status);
+        if (!status.transport && networkFingerprint && topicOrigin === deviceId) {
+            // Not claimed yet (no assignment, so no transport): the device only
+            // says which local network it is on, for its claim (Hub–Node).
+            await rememberReportedNetwork(clients.redis, deviceId, networkFingerprint);
+            return;
+        }
         const transport = await validateInboundTransport(
             clients.redis,
             {
                 deviceId,
-                topicOrigin: extractTopicOrigin(topic),
+                topicOrigin,
                 transport: status.transport,
             },
             config,
@@ -213,6 +228,15 @@ async function handleStatusMessage(topic, payload, clients, config, logger) {
                 'relay_status',
                 config,
                 logger,
+            );
+        }
+        if (
+            networkFingerprint
+            && await requestNetworkMove(clients.redis, deviceId, networkFingerprint, transport)
+        ) {
+            logger.info(
+                { mac: deviceId, network_id: transport.network_id },
+                'Device reports another local network; asked the Gateway to move it',
             );
         }
     } catch (error) {

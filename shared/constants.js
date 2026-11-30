@@ -20,6 +20,9 @@ const REDIS_CHANNELS = {
     ACCOUNT_EVENT: 'account.event',
     // { id }: an automation was created, changed or deleted; Gateways reload it.
     AUTOMATION_CHANGED: 'automation.changed',
+    // { mac, network_fingerprint }: a claimed device reports a local network
+    // other than the one it is grouped in; the Gateway moves it (Hub–Node).
+    DEVICE_NETWORK_REPORTED: 'device.network.reported',
 };
 
 const OPERATION_STATUS = {
@@ -57,6 +60,10 @@ const CACHE_PREFIXES = {
     ELECTION_FAILED: 'topology:election:failed:',
     // Projection of an authorized media session for the media relay (camera-contract 6.3).
     MEDIA_SESSION: 'media:session:',
+    // Local network a device not claimed yet reported (presence); read at claim (Hub–Node).
+    REPORTED_NETWORK: 'device:reported_network:',
+    // One move request per device at a time while the Gateway applies it.
+    NETWORK_RECONCILE_THROTTLE: 'topology:reconcile:',
 };
 
 module.exports = {

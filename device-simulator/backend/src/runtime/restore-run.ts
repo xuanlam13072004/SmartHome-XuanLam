@@ -4,7 +4,7 @@ import type { SimulationRun } from '../domain/simulation-run';
 import { getMongoDb } from '../infrastructure/mongodb/client';
 import { getRuntimeManager } from './manager';
 import { shouldRestoreRunRuntime } from './recovery-policy';
-import { assignmentFromClaim } from './topology';
+import { assignmentFromClaim, deviceNetworkFingerprint } from './topology';
 import { resolveDeviceProduct } from '../catalog/device-contract';
 import { ensureAccessPin } from '../security/device-pin';
 import { verifyLiveOwnershipBatch } from '../provisioning/ownership';
@@ -65,7 +65,10 @@ export const restoreDeviceRuntimes = async (
                 assignmentFromClaim(device),
                 await ensureAccessPin(device),
                 device.irrigation_session,
-                { ownerAccountId: device.simulator_user_id || undefined },
+                {
+                    ownerAccountId: device.simulator_user_id || undefined,
+                    networkFingerprint: deviceNetworkFingerprint(device),
+                },
             );
             // A runtime that already exists (paused run resumed) continues at once;
             // a new one is connected by the scheduler.

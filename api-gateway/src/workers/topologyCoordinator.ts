@@ -6,6 +6,8 @@ import { env } from '../config/env';
 import { CACHE_PREFIXES, REDIS_CHANNELS } from '../../../shared/constants';
 import {
     acknowledgeHubAssignment,
+    reconcileReportedNetwork,
+    supportsHubNode,
     transitionTopologyForHubFailure,
 } from '../modules/device/topologyRepository';
 
@@ -33,6 +35,14 @@ type CachedTopology = {
     topology_updated_at?: string;
     members: CachedMember[];
 };
+
+/** Reads a Product's connectivity (Hub–Node or not) from the runtime catalog. */
+type ProductLookup = {
+    getProduct(productId: string): { connectivity_profiles?: readonly string[] } | null | undefined;
+};
+
+const MAC_PATTERN = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
+const NETWORK_FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
 
 const RELEASE_LOCK = `
 if redis.call('get', KEYS[1]) == ARGV[1] then
@@ -71,7 +81,8 @@ export class TopologyCoordinator {
     constructor(
         private readonly pgPool: Pool,
         private readonly redis: Redis,
-        private readonly logger: Logger
+        private readonly logger: Logger,
+        private readonly catalog?: ProductLookup
     ) {}
 
     async start() {
@@ -86,11 +97,16 @@ export class TopologyCoordinator {
 
         this.subscriber = this.redis.duplicate();
         await this.subscriber.ping();
-        await this.subscriber.subscribe(REDIS_CHANNELS.TOPOLOGY_HUB_ACK);
+        await this.subscriber.subscribe(
+            REDIS_CHANNELS.TOPOLOGY_HUB_ACK,
+            REDIS_CHANNELS.DEVICE_NETWORK_REPORTED
+        );
         await this.subscriber.psubscribe('__keyevent@*__:expired');
         this.subscriber.on('message', (channel, raw) => {
             if (channel === REDIS_CHANNELS.TOPOLOGY_HUB_ACK) {
                 this.track(this.handleHubAck(raw));
+            } else if (channel === REDIS_CHANNELS.DEVICE_NETWORK_REPORTED) {
+                this.track(this.handleNetworkReport(raw));
             }
         });
         this.subscriber.on('pmessage', (_pattern, _channel, key) => {
@@ -325,6 +341,42 @@ export class TopologyCoordinator {
             }
         } catch (err) {
             this.logger.error({ err }, 'Failed to process topology Hub ACK');
+        }
+    }
+
+    /**
+     * A claimed device reports a local network other than the one it is
+     * grouped in (MQTT Worker): move it there (Hub–Node). Idempotent, so a
+     * repeated or duplicate report changes nothing.
+     */
+    async handleNetworkReport(raw: string) {
+        try {
+            const report = JSON.parse(raw);
+            const mac = typeof report.mac === 'string' ? report.mac.trim().toUpperCase() : '';
+            const networkFingerprint = typeof report.network_fingerprint === 'string'
+                ? report.network_fingerprint.trim().toLowerCase()
+                : '';
+            if (!MAC_PATTERN.test(mac) || !NETWORK_FINGERPRINT_PATTERN.test(networkFingerprint)) {
+                return;
+            }
+            const moved = await reconcileReportedNetwork(this.pgPool, {
+                mac,
+                networkFingerprint,
+                supportsHubNode: productId => supportsHubNode(this.catalog?.getProduct(productId)),
+            });
+            if (moved) {
+                this.logger.info(
+                    {
+                        mac,
+                        from: moved.left?.topology.network_id ?? null,
+                        to: moved.joined.topology.network_id,
+                        role: moved.joined.hubChanged ? 'hub' : 'node',
+                    },
+                    'Device moved to the Hub–Node network of the local network it reports'
+                );
+            }
+        } catch (err) {
+            this.logger.error({ err }, 'Failed to apply a reported device network');
         }
     }
 

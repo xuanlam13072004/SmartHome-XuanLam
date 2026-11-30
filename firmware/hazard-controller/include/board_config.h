@@ -56,6 +56,23 @@
 #define SMARTHOME_BUZZER_ACTIVE_LEVEL 1
 #endif
 
+// MQ-2 module: heater and divider supply (the heater needs 5.0 V +-0.1 V).
+#ifndef SMARTHOME_MQ2_SUPPLY_MILLIVOLTS
+#define SMARTHOME_MQ2_SUPPLY_MILLIVOLTS 5000
+#endif
+
+// AO voltage reaching the ADC pin: a 10 kOhm / 20 kOhm divider keeps the 5 V
+// module inside the ESP32 range (0.6667). Use 1.0 when AO is wired directly.
+#ifndef SMARTHOME_MQ2_DIVIDER_RATIO
+#define SMARTHOME_MQ2_DIVIDER_RATIO 0.6667F
+#endif
+
+// Build once with 1 to learn the clean-air resistance R0 again at the next
+// start (in clean air), then build without it.
+#ifndef SMARTHOME_MQ2_RECALIBRATE
+#define SMARTHOME_MQ2_RECALIBRATE 0
+#endif
+
 namespace BoardConfig {
 
 inline constexpr char WIFI_SSID[] = SMARTHOME_WIFI_SSID;
@@ -66,7 +83,7 @@ inline constexpr char MQTT_PASSWORD[] = SMARTHOME_MQTT_PASSWORD;
 
 inline constexpr char PRODUCT_ID[] = "prod_hazard_mitigation";
 inline constexpr std::uint16_t CATALOG_REVISION = 6;
-inline constexpr char FIRMWARE_VERSION[] = "2.5.0";
+inline constexpr char FIRMWARE_VERSION[] = "2.6.0";
 
 inline constexpr std::uint8_t DHT_PIN = SMARTHOME_DHT_PIN;
 inline constexpr std::uint8_t MQ2_ANALOG_PIN = SMARTHOME_MQ2_ANALOG_PIN;
@@ -84,14 +101,19 @@ inline constexpr std::uint32_t MQ2_WARMUP_MS = 30'000;
 inline constexpr std::uint32_t BUTTON_DEBOUNCE_MS = 80;
 inline constexpr std::uint32_t FLAME_DEBOUNCE_MS = 250;
 
-// These normalized thresholds are intentionally centralized because the MQ2
-// calibration is still an open hardware question in hardware-profile.json.
-// They are suitable for integration testing only and must be calibrated before
-// the device is treated as a production safety instrument.
-inline constexpr float GAS_WARNING_THRESHOLD = 50.0F;
-inline constexpr float GAS_ALARM_THRESHOLD = 70.0F;
-inline constexpr float SMOKE_WARNING_THRESHOLD = 45.0F;
-inline constexpr float SMOKE_ALARM_THRESHOLD = 65.0F;
+// Risk thresholds (% LEL, heat, humidity) and their sources: hazard_risk.h,
+// the same values as the Simulator's virtual firmware.
+
+inline constexpr float MQ2_SUPPLY_MILLIVOLTS = SMARTHOME_MQ2_SUPPLY_MILLIVOLTS;
+inline constexpr float MQ2_DIVIDER_RATIO = SMARTHOME_MQ2_DIVIDER_RATIO;
+inline constexpr bool MQ2_RECALIBRATE = SMARTHOME_MQ2_RECALIBRATE != 0;
+// ESP32 ADC (11 dB attenuation) reads from about 150 mV: below that the AO
+// voltage cannot be measured, so clean air could not be told from a broken
+// heater or wire. The module's RL must keep clean-air AO above it.
+inline constexpr float MQ2_ADC_FLOOR_MILLIVOLTS = 150.0F;
+// R0 is the mean of 15 clean-air samples (30 s at one sample per 2 s).
+inline constexpr std::uint8_t MQ2_CALIBRATION_SAMPLES = 15;
+inline constexpr std::uint8_t MQ2_ADC_SAMPLES = 8;
 
 inline constexpr std::uint16_t LOCAL_MUTE_SECONDS = 60;
 inline constexpr std::uint16_t MQTT_BUFFER_BYTES = 4096;

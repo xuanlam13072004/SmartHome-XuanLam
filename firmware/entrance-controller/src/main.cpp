@@ -872,7 +872,12 @@ void handleTopology(const byte* payload, unsigned int length) {
         && (next.transportMode == "hub"
             || next.transportMode == "relay"
             || next.transportMode == "direct_fallback");
-    if (!next.valid || (topology.valid && next.epoch < topology.epoch)) return;
+    // Epochs only order assignments of one network: a device moved into
+    // another network of its owner (Hub–Node regrouping) starts over there.
+    const bool staleEpoch = topology.valid
+        && next.networkId == topology.networkId
+        && next.epoch < topology.epoch;
+    if (!next.valid || staleEpoch) return;
     topology = next;
     subscribeRuntimeTopics();
     publishTopologyAck();

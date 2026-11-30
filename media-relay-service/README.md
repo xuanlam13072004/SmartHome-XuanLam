@@ -10,6 +10,12 @@ Camera media relay (docs/architecture/camera-contract.md, sections 6 and 14.3).
   connections at once.
 - Keeps about 30 s of live fragments in RAM per camera. Never stores recordings
   and never transcodes.
+- Limits (camera contract section 11): a live fragment of at most 4 MB
+  (`FRAGMENT_TOO_LARGE`; a WebSocket message above 4 MB + 5 bytes is closed with
+  1009), a live ingest of at most twice the profile bitrate averaged over 10 s
+  (`BANDWIDTH_EXCEEDED`), live ingest stopped after 15 s without viewers,
+  playback after 90 s without requests. Session counts are limited by the
+  Gateway (5 live viewers, 2 playbacks per camera).
 
 Environment: `PORT` (8090), `HOST`, `REDIS_URL`.
 

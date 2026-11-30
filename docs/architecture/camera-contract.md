@@ -1,10 +1,13 @@
 # Contract camera an ninh (v0.6)
 
-> Trạng thái: các điểm mở đã được người dùng chốt (2026-11-04). **Đã triển khai:**
-> bước 1 (backend B1–B8, Catalog revision 13, schema PostgreSQL 202), bước 2 (camera
-> ảo dùng webcam/micro, mục 14.2), bước 3 (`media-relay-service`, mục 14.3) và
-> bước 5 cho bản web của app (mục 14.4). Còn lại: kiểm thử đầu-cuối trên máy người
-> dùng, Cloudflare Tunnel, giới hạn/audit/kiểm thử tải (mục 16).
+> Trạng thái (2026-11-30): các điểm mở đã được người dùng chốt (2026-11-04). **Đã
+> triển khai:** bước 1 (backend B1–B8, Catalog revision 13, schema PostgreSQL 202),
+> bước 2 (camera ảo dùng webcam/micro, mục 14.2), bước 3 (`media-relay-service`,
+> mục 14.3), bước 4 (kiểm thử đầu-cuối camera ảo + máy chủ media:
+> `media-relay-service/test/camera-e2e.test.ts`), bước 5 (app web và Android, mục
+> 14.4), cấu hình bước 6 (`cloudflared/config.yml`, `docs/cloudflare-tunnel.md`) và
+> phần giới hạn/audit của bước 7 (mục 11). Còn lại: các thao tác một lần trên tài
+> khoản Cloudflare của người dùng (bước 6), kiểm thử tải camera, phần cứng thật.
 >
 > Nguồn quyết định: `docs/AI_HANDOFF.md`, mục "Quyết định camera đã chốt với
 > người dùng". So với v0.1: chỉ còn **một** Product camera, chất lượng theo
@@ -400,8 +403,14 @@ File được đặt tên theo giờ UTC.
   thật ở mạng khác thì cần WSS.
 - Vé ingest đi qua MQTT chưa mã hóa; chấp nhận được khi broker chỉ nằm trong mạng
   nhà. Cần TLS cho MQTT nếu thiết bị kết nối từ ngoài.
-- Máy chủ media giới hạn: số người xem, kích thước mảnh (đề xuất ≤ 4 MB),
-  băng thông mỗi luồng và thời gian rảnh.
+- Máy chủ media giới hạn (đã làm): mỗi mảnh live ≤ 4 MB (`FRAGMENT_TOO_LARGE`; mỗi
+  tin WebSocket ≤ 4 MB + 5 byte, quá thì đóng 1009), luồng live ≤ 2 lần bitrate của
+  hồ sơ (≈ 12,2 Mbit/s trung bình mỗi 10 giây, quá thì dừng với
+  `BANDWIDTH_EXCEEDED`), số phiên do Gateway giới hạn (live 5, xem lại 2 mỗi
+  camera, `RESOURCE_SESSION_LIMIT`), thời gian rảnh (live 15 giây không ai xem,
+  xem lại 90 giây). Audit: tạo phiên xem trực tiếp, xem lại và xóa bản ghi là
+  operation trong `device_operations` (người làm, lúc nào, kết quả), hiện ở
+  "Lịch sử hoạt động" của người đó và lịch sử thiết bị của chủ; vé chỉ lưu hash.
 
 ## 12. Phần cứng thật (làm sau)
 

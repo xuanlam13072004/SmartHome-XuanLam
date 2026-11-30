@@ -27,9 +27,20 @@ export interface RelayOptions {
     firstFragmentWaitMs?: number;
     helloTimeoutMs?: number;
     sweepIntervalMs?: number;
+    /** A live ingest sending more than this on average over a window is stopped. */
+    liveMaxBitsPerSecond?: number;
+    liveBandwidthWindowMs?: number;
 }
 
-const MAX_INGEST_MESSAGE_BYTES = 16 * 1024 * 1024;
+// Limits of contract section 11. A fragment of the h264_aac_cmaf_v1 profile
+// (2 s at most 6 Mbit/s video + 96 kbit/s audio, about 1.5 MB) stays far
+// below 4 MB; a message adds one type byte and, for a part of a fetched
+// recording, a u32 request id.
+const MAX_FRAGMENT_BYTES = 4 * 1024 * 1024;
+const MAX_INGEST_MESSAGE_BYTES = MAX_FRAGMENT_BYTES + 5;
+// Twice the profile's bitrate: room for keyframes, not for a runaway encoder.
+const LIVE_MAX_BITS_PER_SECOND = 2 * (6000 + 96) * 1000;
+const WS_MESSAGE_TOO_BIG = 1009;
 
 const HLS_ROUTE = /^\/v1\/sessions\/([0-9a-fA-F-]{36})\/([A-Za-z0-9_-]{20,128})\/(index\.m3u8|live\/init-(\d+)\.mp4|live\/(\d+)\.m4s|rec\/([A-Za-z0-9_-]{1,64})\/(init\.mp4|media\.m4s))$/;
 
@@ -57,6 +68,8 @@ export class MediaRelay {
             firstFragmentWaitMs: options.firstFragmentWaitMs ?? 10_000,
             helloTimeoutMs: options.helloTimeoutMs ?? 5000,
             sweepIntervalMs: options.sweepIntervalMs ?? 2000,
+            liveMaxBitsPerSecond: options.liveMaxBitsPerSecond ?? LIVE_MAX_BITS_PER_SECOND,
+            liveBandwidthWindowMs: options.liveBandwidthWindowMs ?? 10_000,
         };
         this.server = http.createServer((request, response) => {
             void this.handleHttp(request, response).catch((error) => {
@@ -120,6 +133,11 @@ export class MediaRelay {
         };
         let role: { kind: 'live'; channel: LiveChannel } | { kind: 'playback'; channel: PlaybackChannel } | null = null;
         let authorizing = false;
+        // Live bytes in the current bandwidth window (playback follows the
+        // viewer's requests and may be faster than real time).
+        let windowStartedAt = this.now();
+        let windowBytes = 0;
+        const windowLimitBytes = (this.opts.liveMaxBitsPerSecond / 8) * (this.opts.liveBandwidthWindowMs / 1000);
         const helloTimer = setTimeout(() => {
             if (!role) peer.close(4008, 'hello timeout');
         }, this.opts.helloTimeoutMs);
@@ -163,6 +181,22 @@ export class MediaRelay {
             const type = data[0];
             const payload = data.subarray(1);
             if (role.kind === 'live') {
+                const now = this.now();
+                if (now - windowStartedAt >= this.opts.liveBandwidthWindowMs) {
+                    windowStartedAt = now;
+                    windowBytes = 0;
+                }
+                windowBytes += data.byteLength;
+                if (payload.byteLength > MAX_FRAGMENT_BYTES) {
+                    this.log('warn', 'Live ingest stopped: a fragment above 4 MB', { mac: role.channel.mac });
+                    fail('FRAGMENT_TOO_LARGE', 'A live fragment may not exceed 4 MB');
+                    return;
+                }
+                if (windowBytes > windowLimitBytes) {
+                    this.log('warn', 'Live ingest stopped: above the media profile bitrate', { mac: role.channel.mac });
+                    fail('BANDWIDTH_EXCEEDED', 'Live ingest exceeds twice the media profile bitrate');
+                    return;
+                }
                 if (type === FRAME_INIT && isInitSegment(payload)) role.channel.onInit(payload);
                 else if (type === FRAME_FRAGMENT) role.channel.onFragment(payload);
             } else if (type === FRAME_FETCH_DATA && payload.byteLength >= 4) {
@@ -171,8 +205,14 @@ export class MediaRelay {
             }
         });
 
-        ws.on('close', () => {
+        ws.on('close', (code) => {
             clearTimeout(helloTimer);
+            if (code === WS_MESSAGE_TOO_BIG) {
+                this.log('warn', 'Ingest closed: a message was larger than one fragment may be', {
+                    limit_bytes: MAX_FRAGMENT_BYTES,
+                    ...(role ? { mac: role.channel.mac } : {}),
+                });
+            }
             if (!role) return;
             if (role.kind === 'live') {
                 if (role.channel.peer === peer) role.channel.clearMedia();

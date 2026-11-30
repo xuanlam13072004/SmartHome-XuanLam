@@ -202,7 +202,7 @@ export class DeviceEnvironment {
     private dhtTemperature: number;
     private dhtHumidity: number;
     private mq2Ppm = 0;
-    private readings: Record<string, number | boolean | string> = {};
+    private readings: Record<string, number | boolean | string | null> = {};
 
     // Firmware memory.
     private gasBand: 0 | 1 | 2 = 0;
@@ -456,10 +456,13 @@ export class DeviceEnvironment {
                 DHT11.resolution), ...DHT11.humidityRange);
             }
             const mq2State = i.mq2Fault ? 'fault' : nowMs - this.bootedAtMs < MQ2.warmUpMs ? 'warming_up' : 'ready';
-            if (!i.mq2Fault) {
+            if (mq2State === 'ready') {
                 const percent = (this.mq2Ppm / lelPpm()) * 100
                     + this.noise('g', nowMs, MQ2.noiseSigmaPercentLel, MQ2.noiseLimitPercentLel);
                 out.gas_level = roundTo(clamp(percent, 0, mq2MaxPercentLel()), 0.1);
+            } else if (mq2State === 'warming_up') {
+                // Like the firmware: a heater not yet at temperature gives no reading.
+                out.gas_level = null;
             }
             out.mq2_state = mq2State;
 
@@ -518,7 +521,9 @@ export class DeviceEnvironment {
             || (previousBand >= 1 && reading >= L.gasWarningPercentLel - L.gasHysteresisPercentLel)) {
             band = 1;
         }
-        if (mq2State === 'fault') band = previousBand;
+        // A warming or faulty MQ-2 is not evaluated (firmware hazard_risk.cpp):
+        // the band stays as it was, 0 after power-on.
+        if (mq2State !== 'ready') band = previousBand;
         if (band > 0 && previousBand === 0) {
             // One MQ-2 channel: with a flame it is smoke, without one it is gas.
             const smoke = this.flameStable;

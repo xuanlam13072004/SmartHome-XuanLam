@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type {
+    SimulatedDeviceRecord,
     TopologyRole,
     TopologyState,
     TransportMode,
@@ -61,6 +62,32 @@ export const createNetworkFingerprint = (
     .createHash('sha256')
     .update(`${seed}\0${runId}\0${userIndex}\0${networkIndex}`)
     .digest('hex');
+
+/**
+ * The local network every factory device is installed on: one virtual home
+ * Wi-Fi. Hub–Node networks belong to one owner, so devices scanned from their
+ * QR labels by one account form one network (like devices on one real home
+ * network) and devices of different accounts never meet.
+ */
+export const FACTORY_HOME_NETWORK_FINGERPRINT = crypto
+    .createHash('sha256')
+    .update('smarthome-simulator\0factory-home-network\0v1')
+    .digest('hex');
+
+const NETWORK_FINGERPRINT = /^[0-9a-f]{64}$/;
+
+/**
+ * What the virtual firmware reports as its local network in presence
+ * (`network_fingerprint`), or undefined. Factory records made before the
+ * factory home network existed have an empty value.
+ */
+export const deviceNetworkFingerprint = (
+    device: Pick<SimulatedDeviceRecord, 'network_fingerprint' | 'origin'>,
+): string | undefined => {
+    const value = device.network_fingerprint
+        || (device.origin === 'factory' ? FACTORY_HOME_NETWORK_FINGERPRINT : '');
+    return NETWORK_FINGERPRINT.test(value) ? value : undefined;
+};
 
 export const chooseNetworkCount = (
     targetDeviceCount: number,

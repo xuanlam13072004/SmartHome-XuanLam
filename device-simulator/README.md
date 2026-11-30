@@ -180,8 +180,12 @@ API: `GET|POST /api/factory/batches`, `GET /api/factory/devices?batch_id=&includ
 Settings: `FACTORY_TELEMETRY_INTERVAL_SECONDS` (default 30) and
 `FACTORY_MAX_BATCH_SIZE` (default 20).
 
-A device claimed from the app sends no Wi-Fi network fingerprint, so each one
-forms its own single-device network (no Hub–Node grouping).
+Factory devices are installed on one virtual home network: they report its
+fingerprint (`FACTORY_HOME_NETWORK_FINGERPRINT`) in presence, already while
+waiting on the shelf, so the devices one account scans from their labels form
+one Hub–Node network (Hub = the first one scanned). Cameras have no Hub–Node
+radio and stay alone. Run devices report the fingerprint they were claimed
+with.
 
 ## Recovering incomplete generation
 

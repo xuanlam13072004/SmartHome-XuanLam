@@ -1,7 +1,50 @@
 # Hazard Controller firmware
 
 Firmware tham chiếu cho `prod_hazard_mitigation` revision 6, dùng ESP32 +
-MQ2 + cảm biến lửa + DHT11 + buzzer + nút tắt âm cục bộ.
+MQ2 + cảm biến lửa + DHT11 + buzzer + nút tắt âm cục bộ. Phiên bản 2.6.0.
+
+## Mức nguy hiểm và ngưỡng
+
+Cùng thứ tự và ngưỡng với firmware ảo của Simulator (`include/hazard_risk.h`;
+nguồn của từng ngưỡng: `docs/architecture/simulator-models.md` mục 6.1):
+
+| Thứ tự | Điều kiện | Mức |
+|---|---|---|
+| 1 | Cảm biến lửa báo có lửa (chống dội 250 ms) | `emergency` |
+| 2 | MQ-2 ≥ 20 % LEL (giữ tới khi < 18 %) | `alarm` |
+| 3 | MQ-2 đang làm nóng/học R0/lỗi, hoặc DHT11 đọc lỗi | `sensor_fault` |
+| 4 | MQ-2 ≥ 10 % LEL (giữ tới < 8 %), hoặc ≥ 43 °C (giữ tới < 42 °C), hoặc tăng ≥ 8 °C trong 60 s, hoặc 90 %RH liền 10 phút | `warning` |
+| 5 | Còn lại | `normal` |
+
+Gas 10/20 % LEL theo EN 50194-1 (10 % LEL cũng là IDLH của LPG); 43 °C = 50 °C
+(đầu báo nhiệt lớp A1, EN 54-5) − 2 °C (sai số DHT11) − độ trễ DHT11; tăng
+8 °C/phút theo tiêu chí rate-of-rise UL 521 / FM 3210. Nhiệt và ẩm chỉ đưa tới
+`warning`; sự cố chỉ mở do gas (`alarm`) hoặc lửa.
+
+## MQ-2 đo theo % LEL
+
+`gas_level` (và `smoke_level`, cùng một kênh) là % LEL của LPG
+(`include/mq2_sensor.h`): Rs/RL = (Vc − Vout)/Vout từ điện áp AO; R0 học một
+lần trong không khí sạch (Rs/R0 = 9,83 theo datasheet); đường LPG của biểu đồ
+độ nhạy (1,62 ở 200 ppm, hệ số góc −0,47 log–log) cho ppm; LEL = 19 000 ppm;
+tối đa 52,6 % LEL (đỉnh dải 10 000 ppm). Vì R0 học tại chỗ nên không cần biết
+điện trở tải RL của module.
+
+- **30 s đầu** sau khi cấp điện: làm nóng, `calibration_state = warming_up`,
+  `gas_level = null`, không xét ngưỡng gas (bộ nhiệt chưa đủ nóng thì đọc quá
+  cao), mức nguy hiểm `sensor_fault`.
+- **Lần đầu bật**: thêm 30 s học R0 (15 mẫu, vẫn `warming_up`), lưu NVS
+  (`hazard-v2`/`mq2R0`). **Bật lần đầu ở nơi không khí sạch**; học R0 trong
+  gas sẽ làm firmware báo thấp hơn thực tế. Muốn học lại: build một lần với
+  `-D SMARTHOME_MQ2_RECALIBRATE=1`, bật ở nơi không khí sạch, rồi build lại
+  không có cờ đó.
+- **Đấu dây**: module MQ-2 cấp 5 V (bộ nhiệt cần 5,0 V ±0,1 V); AO qua cầu
+  chia 10 kΩ/20 kΩ vào GPIO34 (`SMARTHOME_MQ2_DIVIDER_RATIO = 0.6667`; nối
+  thẳng thì đặt `1.0`). ADC của ESP32 chỉ đo được từ khoảng 150 mV: điện áp ở
+  chân ADC thấp hơn thế bị coi là lỗi cảm biến (`calibration_state = fault`,
+  mức `sensor_fault`) vì không phân biệt được không khí sạch với bộ nhiệt hỏng
+  hay đứt dây. Nếu ở không khí sạch mà vẫn báo lỗi, RL của module quá nhỏ cho
+  ADC này: thay RL lớn hơn (ví dụ 10 kΩ; datasheet cho phép chỉnh RL).
 
 ## Hành vi an toàn
 
@@ -24,8 +67,9 @@ MQ2 + cảm biến lửa + DHT11 + buzzer + nút tắt âm cục bộ.
 
 ## Cấu hình và build
 
-Các chân GPIO, Wi-Fi, MQTT và ngưỡng đều nằm tại `include/board_config.h` và
-có thể override bằng PlatformIO build flags. Ví dụ:
+Các chân GPIO, Wi-Fi, MQTT và thông số điện của MQ-2 nằm tại
+`include/board_config.h` và có thể override bằng PlatformIO build flags (ngưỡng
+nằm ở `include/hazard_risk.h`). Ví dụ:
 
 ```ini
 build_flags =
@@ -67,13 +111,15 @@ khi NVS chưa có giá trị. Kết nối chưa có TLS nên chỉ dùng trong m
 
 ## Giới hạn phần cứng chưa được phép đoán
 
-`database/catalog-v2/hardware-profile.json` vẫn chưa chốt GPIO thực tế, hiệu
-chuẩn MQ2, ngưỡng an toàn và debounce cảm biến lửa. Các giá trị hiện tại chỉ là
-reference để test tích hợp, không phải chứng nhận an toàn.
+`database/catalog-v2/hardware-profile.json` vẫn chưa chốt GPIO thực tế, mạch
+MQ2 (RL, cầu chia) và debounce cảm biến lửa. Ngưỡng đã chọn có cơ sở (mục trên)
+nhưng thiết bị này là tham chiếu để học và test tích hợp, không phải đầu báo
+đã chứng nhận; độ chính xác % LEL phụ thuộc lần học R0 và đường cong datasheet
+(sai số MQ-2 lớn, nhạy với nhiệt độ/độ ẩm).
 
-MQ2 chỉ có một tín hiệu analog, nên firmware hiện báo `gas_level` và
-`smoke_level` từ cùng một giá trị normalized. Muốn phân biệt đáng tin cậy hai
-loại nguy cơ cần hiệu chuẩn/mô hình cảm biến bổ sung.
+MQ2 chỉ có một tín hiệu analog, nên firmware báo `gas_level` và `smoke_level`
+từ cùng một giá trị % LEL. Muốn phân biệt đáng tin cậy hai loại nguy cơ cần cảm
+biến hoặc mô hình bổ sung.
 
 Backend đã có contract Hub–Node nhưng repository chưa chốt giao thức vô tuyến
 vật lý giữa các ESP32 (ESP-NOW, BLE Mesh hoặc giao thức khác). Firmware này hỗ
@@ -81,3 +127,12 @@ trợ đầy đủ thiết bị Hub và Node ở `direct_fallback`; nếu Hub nh
 Node khi chưa có adapter vô tuyến, nó trả ACK lỗi
 `EMBEDDED_RELAY_TRANSPORT_UNCONFIGURED` thay vì báo thành công giả. Phần adapter
 vô tuyến cần được triển khai sau khi giao thức vật lý được chốt.
+
+Vì chưa có adapter vô tuyến, firmware **không gửi `network_fingerprint`** trong
+presence: backend để mỗi bộ ESP32 thật là Hub của mạng riêng, không gộp nó với
+thiết bị khác (nếu gộp, bộ làm Node sẽ im lặng và lệnh gửi qua Hub bị từ chối).
+Khi có adapter, firmware gửi `network_fingerprint` = sha256 (hex thường) của
+`smarthome.network.v1\n<SSID>\n<IP gateway>\n<netmask>` trong mọi presence,
+kể cả presence chưa có `transport` lúc chờ được nhận; backend tự gộp các thiết
+bị cùng chủ, cùng mạng (`docs/architecture/README.md`, mục Hub–Node). Assignment
+của một mạng khác được nhận bất kể epoch (thiết bị được chuyển mạng).

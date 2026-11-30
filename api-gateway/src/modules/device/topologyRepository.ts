@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import type { PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 type DeviceRow = {
     id: string;
@@ -36,6 +36,8 @@ export type TopologyMember = {
 export type TopologySnapshot = {
     network_id: string;
     owner_id: string;
+    /** Opaque; kept in caches so a device's report can be compared without the database. */
+    network_fingerprint: string;
     active_hub_device_id: string | null;
     active_hub_mac: string | null;
     topology_epoch: number;
@@ -44,7 +46,8 @@ export type TopologySnapshot = {
 };
 
 type TopologyChange = {
-    type: 'claim' | 'unpair' | 'hub_failure' | 'hub_ack';
+    /** `move`: the device left this network for the one it reported, or joined it so. */
+    type: 'claim' | 'unpair' | 'move' | 'hub_failure' | 'hub_ack';
     device_id: string;
     mac: string;
     hub_changed: boolean;
@@ -58,6 +61,17 @@ function toSafeInteger(value: string | number, field: string) {
     return parsed;
 }
 
+/**
+ * Whether devices of [product] relay through one another (Hub–Node). A
+ * Product without it (a camera) always gets a network of its own: it is never
+ * the Hub of other devices and never relays (camera-contract section 2).
+ */
+export function supportsHubNode(
+    product: { connectivity_profiles?: readonly string[] } | null | undefined
+) {
+    return Boolean(product?.connectivity_profiles?.includes('hub_node'));
+}
+
 export function resolveNetworkFingerprint(
     networkFingerprint: string | undefined,
     mac: string
@@ -66,8 +80,10 @@ export function resolveNetworkFingerprint(
         return networkFingerprint.trim().toLowerCase();
     }
 
-    // If a device has not supplied an attested network fingerprint yet, keep
-    // it isolated. Never group devices by account and never persist Wi-Fi
+    // A device that has not reported its local network yet gets a network of
+    // its own and moves when it reports one (moveTopologyMembership). Never
+    // group devices by account (one owner may have several houses, and a Hub
+    // only reaches Nodes on its own local network) and never persist Wi-Fi
     // credentials, SSID or raw modem identifiers.
     return crypto
         .createHash('sha256')
@@ -107,7 +123,7 @@ async function loadTopologySnapshot(
     networkId: string
 ): Promise<TopologySnapshot> {
     const networkResult = await client.query<NetworkRow & { active_hub_mac: string | null }>(
-        `SELECT n.id, n.owner_id, n.active_hub_device_id,
+        `SELECT n.id, n.owner_id, n.network_fingerprint, n.active_hub_device_id,
                 n.topology_epoch, n.topology_state,
                 hub.mac AS active_hub_mac
          FROM device_networks AS n
@@ -137,6 +153,7 @@ async function loadTopologySnapshot(
     return {
         network_id: network.id,
         owner_id: network.owner_id,
+        network_fingerprint: network.network_fingerprint,
         active_hub_device_id: network.active_hub_device_id,
         active_hub_mac: network.active_hub_mac,
         topology_epoch: toSafeInteger(network.topology_epoch, 'topology_epoch'),
@@ -162,6 +179,7 @@ async function recordTopologyEvent(
         reason,
         network_id: snapshot.network_id,
         owner_id: snapshot.owner_id,
+        network_fingerprint: snapshot.network_fingerprint,
         active_hub_device_id: snapshot.active_hub_device_id,
         active_hub_mac: snapshot.active_hub_mac,
         topology_epoch: snapshot.topology_epoch,
@@ -366,6 +384,213 @@ export async function removeTopologyMembership(
     );
 
     return { device, topology, hubChanged, topologyOutboxId };
+}
+
+/**
+ * Moves a claimed device into the owner's network for the local network it
+ * reports (the device knows where it is): claimed before it was switched on,
+ * or taken to another house. Like an unpair for the network it leaves (the
+ * next member becomes Hub, or the network empties) and like a claim for the
+ * one it joins (Hub when that network has nobody). Both get a new epoch and
+ * an outbox event. Returns null when the device is gone or already there.
+ */
+export async function moveTopologyMembership(
+    client: PoolClient,
+    input: {
+        ownerId: string;
+        mac: string;
+        networkFingerprint: string;
+    }
+) {
+    const deviceResult = await client.query<DeviceRow>(
+        `SELECT id, owner_id, mac, name, product_id, catalog_revision,
+                firmware_version, network_id, join_rank, is_active,
+                created_at, updated_at
+         FROM device_metadata
+         WHERE owner_id = $1 AND mac = $2
+         FOR UPDATE`,
+        [input.ownerId, input.mac]
+    );
+    if (deviceResult.rows.length === 0) return null;
+    const device = deviceResult.rows[0];
+
+    await client.query(
+        `INSERT INTO device_networks
+            (owner_id, network_fingerprint, topology_state)
+         VALUES ($1, $2, 'electing')
+         ON CONFLICT (owner_id, network_fingerprint) DO NOTHING`,
+        [input.ownerId, input.networkFingerprint]
+    );
+    // Both networks, locked in id order: two moves in opposite directions
+    // cannot wait on each other.
+    const networksResult = await client.query<NetworkRow>(
+        `SELECT id, owner_id, network_fingerprint, active_hub_device_id,
+                topology_epoch, next_join_rank, topology_state
+         FROM device_networks
+         WHERE owner_id = $1 AND (network_fingerprint = $2 OR id = $3)
+         ORDER BY id
+         FOR UPDATE`,
+        [input.ownerId, input.networkFingerprint, device.network_id]
+    );
+    const target = networksResult.rows.find(
+        network => network.network_fingerprint === input.networkFingerprint
+    );
+    if (!target) throw new Error('Unable to lock the reported device network');
+    if (device.network_id === target.id) return null;
+    const source = networksResult.rows.find(network => network.id === device.network_id) ?? null;
+
+    const joinRank = toSafeInteger(target.next_join_rank, 'next_join_rank');
+    const targetMembers = await client.query<{ has_members: boolean }>(
+        `SELECT EXISTS (
+             SELECT 1 FROM device_metadata WHERE network_id = $1
+         ) AS has_members`,
+        [target.id]
+    );
+    const becomesHub = (
+        target.active_hub_device_id === null
+        && !targetMembers.rows[0].has_members
+    );
+    await client.query(
+        `UPDATE device_metadata
+         SET network_id = $2, join_rank = $3, updated_at = NOW()
+         WHERE id = $1`,
+        [device.id, target.id, joinRank]
+    );
+
+    let left: { topology: TopologySnapshot; hubChanged: boolean; topologyOutboxId: number } | null = null;
+    if (source) {
+        const successorResult = await client.query<{ id: string }>(
+            `SELECT id
+             FROM device_metadata
+             WHERE network_id = $1
+             ORDER BY join_rank ASC, id ASC
+             LIMIT 1`,
+            [source.id]
+        );
+        const successorId = successorResult.rows[0]?.id ?? null;
+        const emptied = successorId === null;
+        const movedActiveHub = source.active_hub_device_id === device.id;
+        const hubChanged = movedActiveHub || source.active_hub_device_id === null;
+        await client.query(
+            `UPDATE device_networks
+             SET active_hub_device_id = $2,
+                 topology_epoch = topology_epoch + 1,
+                 topology_state = CASE
+                     WHEN $3::boolean THEN 'empty'
+                     WHEN $4::boolean THEN 'electing'
+                     ELSE topology_state
+                 END,
+                 updated_at = NOW()
+             WHERE id = $1`,
+            [
+                source.id,
+                hubChanged ? successorId : source.active_hub_device_id,
+                emptied,
+                hubChanged,
+            ]
+        );
+        const topology = await loadTopologySnapshot(client, source.id);
+        const topologyOutboxId = await recordTopologyEvent(
+            client,
+            topology,
+            emptied ? 'network_empty' : 'membership_changed',
+            emptied ? 'network_emptied' : movedActiveHub ? 'hub_moved_away' : 'device_moved_away',
+            {
+                type: 'move',
+                device_id: device.id,
+                mac: device.mac,
+                hub_changed: hubChanged,
+            }
+        );
+        left = { topology, hubChanged, topologyOutboxId };
+    }
+
+    await client.query(
+        `UPDATE device_networks
+         SET active_hub_device_id = CASE
+                 WHEN $3::boolean THEN $2
+                 ELSE active_hub_device_id
+             END,
+             topology_epoch = topology_epoch + 1,
+             next_join_rank = next_join_rank + 1,
+             topology_state = CASE
+                 WHEN $3::boolean THEN 'stable'
+                 ELSE topology_state
+             END,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [target.id, device.id, becomesHub]
+    );
+    const topology = await loadTopologySnapshot(client, target.id);
+    const topologyOutboxId = await recordTopologyEvent(
+        client,
+        topology,
+        'membership_changed',
+        'device_moved_in',
+        {
+            type: 'move',
+            device_id: device.id,
+            mac: device.mac,
+            hub_changed: becomesHub,
+        }
+    );
+
+    return {
+        device: { ...device, network_id: target.id, join_rank: joinRank },
+        left,
+        joined: { topology, hubChanged: becomesHub, topologyOutboxId },
+    };
+}
+
+/**
+ * A claimed device reported [networkFingerprint] (MQTT Worker, presence):
+ * moves it there when it is a Hub–Node device grouped elsewhere. A quick read
+ * first, so the usual "already there" costs no lock.
+ */
+export async function reconcileReportedNetwork(
+    pool: Pool,
+    input: {
+        mac: string;
+        networkFingerprint: string;
+        supportsHubNode: (productId: string) => boolean;
+    }
+) {
+    const current = await pool.query<{
+        owner_id: string;
+        product_id: string;
+        network_fingerprint: string | null;
+    }>(
+        `SELECT device.owner_id, device.product_id, network.network_fingerprint
+         FROM device_metadata AS device
+         LEFT JOIN device_networks AS network ON network.id = device.network_id
+         WHERE device.mac = $1`,
+        [input.mac]
+    );
+    const row = current.rows[0];
+    if (
+        !row
+        || !input.supportsHubNode(row.product_id)
+        || row.network_fingerprint === input.networkFingerprint
+    ) {
+        return null;
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const moved = await moveTopologyMembership(client, {
+            ownerId: row.owner_id,
+            mac: input.mac,
+            networkFingerprint: input.networkFingerprint,
+        });
+        await client.query('COMMIT');
+        return moved;
+    } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+    } finally {
+        client.release();
+    }
 }
 
 export async function transitionTopologyForHubFailure(

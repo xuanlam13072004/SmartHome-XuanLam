@@ -9,7 +9,9 @@
 #include <ctime>
 
 #include "board_config.h"
+#include "hazard_risk.h"
 #include "hazard_state_machine.h"
+#include "mq2_sensor.h"
 
 namespace {
 
@@ -20,10 +22,11 @@ constexpr std::uint32_t VALID_EPOCH_FLOOR = 1'700'000'000UL;
 struct SensorSnapshot {
     float temperature = NAN;
     float humidity = NAN;
-    float gasLevel = 0;
-    float smokeLevel = 0;
+    // % LEL; NaN until the MQ-2 is warm and calibrated, and while it is faulty.
+    float gasLevel = NAN;
+    float smokeLevel = NAN;
     bool flameDetected = false;
-    bool mq2Ready = false;
+    Mq2State mq2 = Mq2State::WarmingUp;
     bool dhtHealthy = false;
 };
 
@@ -54,8 +57,12 @@ PubSubClient mqtt(wifiClient);
 DHT dht(BoardConfig::DHT_PIN, DHT11);
 Preferences preferences;
 HazardSirenController siren;
+HazardRiskEvaluator riskEvaluator;
 SensorSnapshot sensors;
 TopologyAssignment topology;
+Mq2Calibrator mq2Calibrator(BoardConfig::MQ2_CALIBRATION_SAMPLES);
+// R0/RL learnt in clean air (NVS "mq2R0"); 0 until then.
+float mq2R0 = 0.0F;
 
 String deviceMac;
 String mqttPassword;
@@ -92,7 +99,15 @@ bool stableFlameDetected = false;
 std::uint64_t flameChangedAt = 0;
 
 std::uint64_t nowMillis() {
-    return static_cast<std::uint64_t>(millis());
+    // Arduino millis() wraps after roughly 49.7 days. Extend it to a monotonic
+    // 64-bit clock so a wrap cannot extend a mute or reset the heat and
+    // humidity windows.
+    static std::uint32_t previous = 0;
+    static std::uint64_t epoch = 0;
+    const std::uint32_t current = millis();
+    if (current < previous) epoch += (std::uint64_t{1} << 32);
+    previous = current;
+    return epoch + current;
 }
 
 std::uint64_t nowEpochSeconds() {
@@ -145,22 +160,58 @@ bool activeHazard(RiskLevel risk) {
     return risk == RiskLevel::Alarm || risk == RiskLevel::Emergency;
 }
 
-RiskLevel calculateRisk() {
-    if (sensors.flameDetected) return RiskLevel::Emergency;
-    if (
-        sensors.gasLevel >= BoardConfig::GAS_ALARM_THRESHOLD
-        || sensors.smokeLevel >= BoardConfig::SMOKE_ALARM_THRESHOLD
-    ) {
-        return RiskLevel::Alarm;
+const char* mq2StateName() {
+    switch (sensors.mq2) {
+        case Mq2State::WarmingUp: return "warming_up";
+        case Mq2State::Ready: return "ready";
+        case Mq2State::Fault: return "fault";
     }
-    if (!sensors.mq2Ready || !sensors.dhtHealthy) return RiskLevel::SensorFault;
-    if (
-        sensors.gasLevel >= BoardConfig::GAS_WARNING_THRESHOLD
-        || sensors.smokeLevel >= BoardConfig::SMOKE_WARNING_THRESHOLD
-    ) {
-        return RiskLevel::Warning;
+    return "fault";
+}
+
+// AO voltage of the MQ-2 module (calibrated ADC millivolts, averaged, before
+// the divider).
+float readMq2OutputMillivolts() {
+    std::uint32_t total = 0;
+    for (std::uint8_t index = 0; index < BoardConfig::MQ2_ADC_SAMPLES; ++index) {
+        total += analogReadMilliVolts(BoardConfig::MQ2_ANALOG_PIN);
     }
-    return RiskLevel::Normal;
+    return static_cast<float>(total) / BoardConfig::MQ2_ADC_SAMPLES;
+}
+
+// MQ-2 in % LEL (mq2_sensor.h). Warm-up first (30 s, its readings are far too
+// high); then, the first time, 30 s of clean air teach it R0; an AO voltage
+// below what the ADC can measure is a fault (broken heater or wire, or an RL
+// too small for this ADC).
+void updateMq2(std::uint64_t currentMillis) {
+    sensors.gasLevel = NAN;
+    if (currentMillis < BoardConfig::MQ2_WARMUP_MS) {
+        sensors.mq2 = Mq2State::WarmingUp;
+        return;
+    }
+    const float pinMillivolts = readMq2OutputMillivolts();
+    if (pinMillivolts <= BoardConfig::MQ2_ADC_FLOOR_MILLIVOLTS) {
+        sensors.mq2 = Mq2State::Fault;
+        return;
+    }
+    const float ratio = mq2ResistanceRatio(
+        pinMillivolts / BoardConfig::MQ2_DIVIDER_RATIO,
+        BoardConfig::MQ2_SUPPLY_MILLIVOLTS
+    );
+    if (!(ratio > 0.0F)) {
+        sensors.mq2 = Mq2State::Fault;
+        return;
+    }
+    if (!(mq2R0 > 0.0F)) {
+        if (!mq2Calibrator.add(ratio)) {
+            sensors.mq2 = Mq2State::WarmingUp;
+            return;
+        }
+        mq2R0 = mq2Calibrator.r0();
+        preferences.putFloat("mq2R0", mq2R0);
+    }
+    sensors.mq2 = Mq2State::Ready;
+    sensors.gasLevel = mq2PercentLel(ratio, mq2R0);
 }
 
 void updateIncident(RiskLevel risk) {
@@ -173,18 +224,9 @@ void updateIncident(RiskLevel risk) {
 
 void updateSensors() {
     const auto currentMillis = nowMillis();
-    const auto mq2Raw = analogRead(BoardConfig::MQ2_ANALOG_PIN);
-    const auto normalized = std::clamp(
-        static_cast<float>(mq2Raw) * 100.0F / 4095.0F,
-        0.0F,
-        100.0F
-    );
-
-    // MQ2 exposes one analog channel. Until calibration/model selection is
-    // finalized, gas and smoke deliberately share that normalized signal.
-    sensors.gasLevel = normalized;
-    sensors.smokeLevel = normalized;
-    sensors.mq2Ready = currentMillis >= BoardConfig::MQ2_WARMUP_MS;
+    updateMq2(currentMillis);
+    // One MQ-2 channel: gas and smoke are the same reading.
+    sensors.smokeLevel = sensors.gasLevel;
 
     const float humidity = dht.readHumidity();
     const float temperature = dht.readTemperature();
@@ -210,7 +252,14 @@ void updateSensors() {
 
     const auto previousRisk = siren.snapshot().risk;
     const auto previousAudible = siren.snapshot().audible;
-    const auto risk = calculateRisk();
+    HazardInputs inputs;
+    inputs.flameDetected = sensors.flameDetected;
+    inputs.mq2 = sensors.mq2;
+    inputs.gasPercentLel = std::isnan(sensors.gasLevel) ? 0.0F : sensors.gasLevel;
+    inputs.dhtHealthy = sensors.dhtHealthy;
+    inputs.temperatureC = sensors.temperature;
+    inputs.humidityPercent = sensors.humidity;
+    const auto risk = riskEvaluator.update(inputs, currentMillis);
     siren.setRisk(risk, nowEpochSeconds(), currentMillis);
     updateIncident(risk);
     if (previousRisk != risk || previousAudible != siren.snapshot().audible) {
@@ -287,12 +336,14 @@ void publishTelemetry() {
 
     JsonObject instances = document["instances"].to<JsonObject>();
     JsonObject gas = instances["kitchen_gas"]["reported"].to<JsonObject>();
-    gas["gas_level"] = sensors.gasLevel;
-    gas["calibration_state"] = sensors.mq2Ready ? "ready" : "warming_up";
+    if (std::isnan(sensors.gasLevel)) gas["gas_level"] = nullptr;
+    else gas["gas_level"] = std::round(sensors.gasLevel * 10.0F) / 10.0F;
+    gas["calibration_state"] = mq2StateName();
 
     JsonObject smoke = instances["kitchen_smoke"]["reported"].to<JsonObject>();
-    smoke["smoke_level"] = sensors.smokeLevel;
-    smoke["calibration_state"] = sensors.mq2Ready ? "ready" : "warming_up";
+    if (std::isnan(sensors.smokeLevel)) smoke["smoke_level"] = nullptr;
+    else smoke["smoke_level"] = std::round(sensors.smokeLevel * 10.0F) / 10.0F;
+    smoke["calibration_state"] = mq2StateName();
 
     instances["kitchen_flame"]["reported"]["flame_detected"] = sensors.flameDetected;
     if (sensors.dhtHealthy) {
@@ -529,7 +580,12 @@ void handleTopology(const byte* payload, unsigned int length) {
         && (next.transportMode == "hub"
             || next.transportMode == "relay"
             || next.transportMode == "direct_fallback");
-    if (!next.valid || (topology.valid && next.epoch < topology.epoch)) return;
+    // Epochs only order assignments of one network: a device moved into
+    // another network of its owner (Hub–Node regrouping) starts over there.
+    const bool staleEpoch = topology.valid
+        && next.networkId == topology.networkId
+        && next.epoch < topology.epoch;
+    if (!next.valid || staleEpoch) return;
 
     topology = next;
     subscribeRuntimeTopics();
@@ -667,6 +723,10 @@ void setup() {
     preferences.begin("hazard-v2", false);
     configTime(0, 0, "pool.ntp.org", "time.google.com");
     restorePersistentState();
+    analogSetPinAttenuation(BoardConfig::MQ2_ANALOG_PIN, ADC_11db);
+    if (BoardConfig::MQ2_RECALIBRATE) preferences.remove("mq2R0");
+    mq2R0 = preferences.getFloat("mq2R0", 0.0F);
+    if (!std::isfinite(mq2R0) || mq2R0 <= 0.0F) mq2R0 = 0.0F;
     dht.begin();
 
     mqtt.setServer(BoardConfig::MQTT_HOST, BoardConfig::MQTT_PORT);

@@ -133,6 +133,15 @@ Node mà chưa có adapter vật lý, Hub trả
 ESP-NOW, BLE Mesh hoặc giao thức khác, adapter đó phải chuyển nguyên envelope
 operation/credential/event và giữ nguyên quy tắc ACK/idempotency hiện tại.
 
+Vì chưa có adapter vô tuyến, firmware **không gửi `network_fingerprint`** trong
+presence: backend để mỗi bộ ESP32 thật là Hub của mạng riêng, không gộp nó với
+thiết bị khác (nếu gộp, bộ làm Node sẽ im lặng và lệnh gửi qua Hub bị từ chối).
+Khi có adapter, firmware gửi `network_fingerprint` = sha256 (hex thường) của
+`smarthome.network.v1\n<SSID>\n<IP gateway>\n<netmask>` trong mọi presence,
+kể cả presence chưa có `transport` lúc chờ được nhận; backend tự gộp các thiết
+bị cùng chủ, cùng mạng (`docs/architecture/README.md`, mục Hub–Node). Assignment
+của một mạng khác được nhận bất kể epoch (thiết bị được chuyển mạng).
+
 Trước bản firmware production còn ba hạng mục phần cứng phải chốt:
 
 - Event chờ gửi và bộ đếm khóa bàn phím hiện nằm trong RAM. Cần journal có

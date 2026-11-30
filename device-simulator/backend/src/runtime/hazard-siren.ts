@@ -150,8 +150,9 @@ const firstReportedValue = (state: DeviceState, propertyId: string): unknown => 
 };
 
 /**
- * Risk level of the virtual hazard firmware, in the order of the real one
- * (firmware/hazard-controller calculateRisk): a flame is an emergency, the
+ * Risk level of the virtual hazard firmware, in the order and with the
+ * thresholds of the real one (firmware/hazard-controller hazard_risk.cpp):
+ * a flame is an emergency, the
  * MQ-2 alarm band an alarm even while another sensor is unhealthy, then a
  * sensor fault, then a warning. Thresholds in %LEL (parameters.ts). Without
  * [inputs] (no environment: tests, a stored state) the bands come from the

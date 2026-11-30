@@ -174,10 +174,16 @@ Datasheet MQ-2 (Zhengzhou Winsen):
   **giả định** trễ τ = 10 s. Nhiễu σ 0,2 % LEL.
 - **Làm nóng 30 s** sau khi cấp điện (firmware `MQ2_WARMUP_MS = 30 000`):
   `calibration_state = warming_up`, mức nguy hiểm `sensor_fault`, rồi `ready`.
+  Trong lúc làm nóng không có số đo (`gas_level = null`) và không xét ngưỡng
+  gas: bộ nhiệt chưa đủ nóng thì MQ-2 thật đọc cao hơn nhiều so với thực tế.
   (Datasheet khuyên ủ 24–48 giờ cho độ ổn định lâu dài; firmware dùng 30 s.)
 - **Một kênh analog**: firmware thật đặt `smoke_level = gas_level`; Simulator
   làm y như vậy. Đơn vị `normalized` của catalog được hiểu là **% LEL**
-  (cảm biến đã hiệu chuẩn).
+  (cảm biến đã hiệu chuẩn). Firmware thật (2.6.0, `mq2_sensor.h`) đổi điện áp
+  AO ra % LEL: Rs/RL = (Vc − Vout)/Vout, R0 học một lần trong không khí sạch
+  (Rs/R0 = 9,83 theo datasheet), rồi đường LPG của biểu đồ độ nhạy (Rs/R0 =
+  1,62 ở 200 ppm, hệ số góc −0,47 trên trục log–log) cho ppm, chia cho LEL
+  19 000 ppm.
 
 ### Cảm biến lửa
 
@@ -235,7 +241,8 @@ Cân bằng nước vùng rễ theo FAO-56 (Allen và cộng sự 1998):
 
 ### 6.1 An toàn bếp
 
-Thứ tự giống firmware thật (`calculateRisk`):
+Thứ tự và ngưỡng giống hệt firmware thật (`firmware/hazard-controller`
+2.6.0, `hazard_risk.cpp`; test native kiểm từng ngưỡng):
 
 | Thứ tự | Điều kiện | Mức |
 |---|---|---|
@@ -382,7 +389,7 @@ kiện hệ thống đã ghi và độ trễ trung vị.
 
 ## 11. Kiểm chứng
 
-`npm test` trong `device-simulator/backend` (177 test), trong đó:
+`npm test` trong `device-simulator/backend` (186 test), trong đó:
 
 - `environment.test.ts`: QCVN (trung bình tháng, nối tháng), ET0 trong dải
   FAO-56 và tích phân chính xác, các phương trình vật lý, **một ngày bình
@@ -418,9 +425,10 @@ Giới hạn:
   Console.
 - Tác động và kịch bản nằm trong bộ nhớ: khởi động lại Simulator thì chúng
   dừng (đất, bể, mưa được dựng lại từ trạng thái đã lưu).
-- Thiết bị thật chưa dùng các mô hình này (firmware thật vẫn dùng ngưỡng
-  normalized thử nghiệm 50/70); tài liệu này là hợp đồng mà firmware thật nên
-  theo khi có phần cứng đã hiệu chuẩn.
+- Chưa có thiết bị thật. Firmware tham chiếu `hazard-controller` 2.6.0 đã dùng
+  đúng ngưỡng và cách đổi MQ-2 ra % LEL như Simulator (test native), nhưng chưa
+  build/nạp cho ESP32 và chưa kiểm trên phần cứng đã hiệu chuẩn; tài liệu này là
+  hợp đồng mà thiết bị thật phải theo.
 
 ## 13. Tài liệu tham khảo
 
@@ -460,5 +468,7 @@ Giới hạn:
 15. American Meteorological Society. *Glossary of Meteorology* — "rain"
     (cấp cường độ nhẹ < 2,5, vừa 2,5–7,6, to > 7,6 mm/giờ).
 16. Firmware dự án: `firmware/hazard-controller/include/board_config.h`
-    (`SENSOR_INTERVAL_MS`, `MQ2_WARMUP_MS`, `FLAME_DEBOUNCE_MS`) và
-    `src/main.cpp` (`calculateRisk`, `updateSensors`).
+    (`SENSOR_INTERVAL_MS`, `MQ2_WARMUP_MS`, `FLAME_DEBOUNCE_MS`),
+    `include/hazard_risk.h` (ngưỡng), `src/hazard_risk.cpp`
+    (`HazardRiskEvaluator`), `src/mq2_sensor.cpp` (% LEL) và `src/main.cpp`
+    (`updateSensors`).

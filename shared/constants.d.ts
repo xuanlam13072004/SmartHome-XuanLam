@@ -13,6 +13,7 @@ export declare const REDIS_CHANNELS: {
     readonly DEVICE_ACCESS_CHANGED: 'device.access.changed';
     readonly ACCOUNT_EVENT: 'account.event';
     readonly AUTOMATION_CHANGED: 'automation.changed';
+    readonly DEVICE_NETWORK_REPORTED: 'device.network.reported';
 };
 
 export declare const OPERATION_STATUS: {
@@ -43,4 +44,6 @@ export declare const CACHE_PREFIXES: {
     readonly ELECTION_LOCK: 'topology:election:lock:';
     readonly ELECTION_FAILED: 'topology:election:failed:';
     readonly MEDIA_SESSION: 'media:session:';
+    readonly REPORTED_NETWORK: 'device:reported_network:';
+    readonly NETWORK_RECONCILE_THROTTLE: 'topology:reconcile:';
 };

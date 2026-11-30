@@ -17,7 +17,11 @@ import {
 import { verifyLiveOwnershipBatch } from '../provisioning/ownership';
 import { getRuntimeManager, type RuntimeManager } from '../runtime/manager';
 import type { DeviceRuntime } from '../runtime/device-runtime';
-import { assignmentFromClaim } from '../runtime/topology';
+import {
+    assignmentFromClaim,
+    deviceNetworkFingerprint,
+    FACTORY_HOME_NETWORK_FINGERPRINT,
+} from '../runtime/topology';
 import { decrypt, encrypt } from '../security/crypto';
 import { ENTRANCE_PRODUCT_ID, ensureAccessPin, generateAccessPin } from '../security/device-pin';
 import {
@@ -225,7 +229,9 @@ export class FactoryService {
                 product_id: product.product_id,
                 catalog_revision: product.catalog_revision,
                 simulated_network_index: 0,
-                network_fingerprint: '',
+                // Installed on the virtual home network: devices one account
+                // scans form one Hub–Node network.
+                network_fingerprint: FACTORY_HOME_NETWORK_FINGERPRINT,
                 ...(product.product_id === ENTRANCE_PRODUCT_ID
                     ? { access_pin: encrypt(generateAccessPin()) }
                     : {}),
@@ -445,7 +451,10 @@ export class FactoryService {
             assignmentFromClaim(record),
             await ensureAccessPin(record),
             record.irrigation_session,
-            { awaitClaim: record.provisioning_state !== 'claimed' },
+            {
+                awaitClaim: record.provisioning_state !== 'claimed',
+                networkFingerprint: deviceNetworkFingerprint(record),
+            },
         );
     }
 

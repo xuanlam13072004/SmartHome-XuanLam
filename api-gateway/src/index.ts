@@ -127,7 +127,8 @@ const start = async () => {
         topologyCoordinator = new TopologyCoordinator(
             app.pg,
             app.redis,
-            app.log
+            app.log,
+            app.catalog
         );
         await topologyCoordinator.start();
         // Scenes: delayed steps, results of their device operations, history trim.

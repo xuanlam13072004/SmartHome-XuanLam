@@ -14,7 +14,7 @@ import {
     telemetryPipeline,
 } from '../src/modules/device/stats';
 import { RuntimeCatalog } from '../../shared/catalog-v2';
-import { createTestDatabase, skipWithoutMongo, TEST_MONGO_URL, TestDatabase } from './helpers/testDatabase';
+import { createTestDatabase, isFerretDb, skipWithoutMongo, TEST_MONGO_URL, TestDatabase } from './helpers/testDatabase';
 import { buildTestApp, signUp } from './helpers/testApp';
 import { addMember, createOwnedDevice } from './helpers/fixtures';
 
@@ -100,10 +100,15 @@ test.describe('device stats API', { skip: skipWithoutMongo }, () => {
     let db: TestDatabase;
     let app: FastifyInstance;
     let mongo: MongoClient;
+    /** Why the statistics pipelines cannot run on this test server (FerretDB), or null. */
+    let unsupported: string | null = null;
 
     test.before(async () => {
         db = await createTestDatabase();
         mongo = await new MongoClient(TEST_MONGO_URL).connect();
+        if (await isFerretDb(mongo)) {
+            unsupported = 'FerretDB has no $subtract/$divide/$floor/$avg/$min/$max in aggregations (production runs MongoDB 8)';
+        }
         app = await buildTestApp(db.pool, [deviceRoutes], { client: mongo, db: mongo.db(`device_stats_${Date.now()}`) });
     });
     test.after(async () => {
@@ -149,7 +154,8 @@ test.describe('device stats API', { skip: skipWithoutMongo }, () => {
         return starts.filter(start => start <= at.getTime()).length - 1;
     }
 
-    test('owner sees readings, every event and succeeded commands; members from joining, alerts only', async () => {
+    test('owner sees readings, every event and succeeded commands; members from joining, alerts only', async (t) => {
+        if (unsupported) return t.skip(unsupported);
         const owner = await signUp(app);
         const member = await signUp(app);
         const stranger = await signUp(app);
@@ -220,7 +226,8 @@ test.describe('device stats API', { skip: skipWithoutMongo }, () => {
         assert.equal(invalid.statusCode, 400);
     });
 
-    test('serves a cached copy for a few minutes', async () => {
+    test('serves a cached copy for a few minutes', async (t) => {
+        if (unsupported) return t.skip(unsupported);
         const owner = await signUp(app);
         const device = await createOwnedDevice(db.pool, owner.id, { productId: 'prod_hazard_mitigation' });
         await db.pool.query(
