@@ -3,6 +3,7 @@ import type { ProductCatalog } from '../catalog/loader';
 import type { DeviceState } from '../generation/telemetry-generator';
 import { validateOperationInput } from '../generation/operation-validation';
 import type { DeviceEventDraft } from './entrance-controller';
+import { DeviceOperationRejection } from './camera-controller';
 
 export interface IrrigationSession {
     cycle?: { id: string; started_at: number; duration_seconds: number; source: 'remote' | 'local_button' | 'automatic' };
@@ -73,11 +74,17 @@ export function startIrrigation(state: DeviceState, session: IrrigationSession, 
     const { pump } = definitions(product);
     if (!pump) throw new Error('Device does not support irrigation');
     const limits = constants(product);
-    if (!Number.isInteger(duration) || duration < 30 || duration > limits.maximum) throw new Error(`Irrigation duration must be between 30 and ${limits.maximum} seconds`);
-    if (session.cycle || state.instances[pump.instance_id]?.reported.pump_output_state === 'running') throw new Error('An irrigation cycle is already active');
+    if (!Number.isInteger(duration) || duration < 30 || duration > limits.maximum) {
+        throw new DeviceOperationRejection('INVALID_DURATION', `Irrigation duration must be between 30 and ${limits.maximum} seconds`);
+    }
+    if (session.cycle || state.instances[pump.instance_id]?.reported.pump_output_state === 'running') {
+        throw new DeviceOperationRejection('IRRIGATION_CYCLE_ACTIVE', 'An irrigation cycle is already active');
+    }
     const safety = waterSafety(state, product);
-    if (safety) throw new Error(`Cannot water: ${safety}`);
-    if ((session.cooldown_until || 0) > now) throw new Error('Pump cooldown has not finished');
+    if (safety) {
+        throw new DeviceOperationRejection(safety === 'low_water' ? 'LOW_WATER' : 'RESERVOIR_SENSOR_FAULT', `Cannot water: ${safety}`);
+    }
+    if ((session.cooldown_until || 0) > now) throw new DeviceOperationRejection('PUMP_COOLDOWN', 'Pump cooldown has not finished');
     const next = clone(state);
     const id = crypto.randomUUID();
     Object.assign(next.instances[pump.instance_id].reported, { pump_output_state: 'running', active_cycle_id: id, runtime_seconds: 0, stop_reason: null });

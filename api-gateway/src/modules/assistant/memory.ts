@@ -20,7 +20,9 @@ export interface PendingAction {
     kind: 'device' | 'scene';
     label: string;
     target: string;
-    confirmation: 'confirm' | 'reauthenticate';
+    confirmation: 'confirm' | 'reauthenticate' | 'device_pin';
+    /** Digits of the PIN when confirmation is 'device_pin'. */
+    pin_length?: number;
     mac?: string;
     instance_id?: string;
     operation?: string;

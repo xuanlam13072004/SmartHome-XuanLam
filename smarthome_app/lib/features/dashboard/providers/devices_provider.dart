@@ -8,6 +8,7 @@ import '../../../domain/models/ws_events.dart';
 import 'dart:async';
 import '../../../domain/models/device_topology.dart';
 import '../models/capability_model.dart';
+import '../models/operation_outcome.dart';
 import '../../../domain/models/product_model.dart';
 
 part 'devices_provider.g.dart';
@@ -27,8 +28,12 @@ class Devices extends _$Devices {
   InitialStateEvent? _pendingInitialState;
   int _initialStateRevision = 0;
 
+  /// False once the provider is disposed: a late device answer changes nothing.
+  bool _alive = true;
+
   @override
   FutureOr<List<DeviceModel>> build() async {
+    _alive = true;
     final repo = ref.read(deviceRepositoryProvider);
     final realtimeRepo = ref.watch(realtimeRepositoryProvider);
 
@@ -50,7 +55,10 @@ class Devices extends _$Devices {
       // Operation status events can be surfaced by a dedicated activity UI.
     });
 
-    ref.onDispose(() => _realtimeSub?.cancel());
+    ref.onDispose(() {
+      _alive = false;
+      _realtimeSub?.cancel();
+    });
 
     var devices = await repo.getDevices();
     while (_pendingInitialState != null) {
@@ -181,14 +189,28 @@ class Devices extends _$Devices {
     }).toList();
   }
 
-  Future<void> updateCapability(
+  /// Values shown before the device answered, by operation id. A refused
+  /// command changes nothing on the device, so no telemetry would correct
+  /// them: [waitForOperation] puts them back.
+  final Map<String, _ShownEarly> _shownEarly = {};
+
+  /// Sends one operation and shows the state it leads to at once; returns the
+  /// operation id. What is shown: the state the caller asked for (e.g.
+  /// 'opening') for an operation without input, else what the catalog says
+  /// the operation leads to (mute → muted, set_control_mode → the mode). A
+  /// door PIN operation shows nothing early: the door may refuse the PIN.
+  Future<String?> updateCapability(
       String mac, CapabilityModel capability, dynamic value,
-      {String? reauthToken}) async {
+      {String? reauthToken, String? devicePin}) async {
     final previousState = state;
     final selectedOperation = capability.resolveOperation(value);
     final allowedValues = capability.properties['options'];
-    final canApplyOptimistically = selectedOperation.inputNames.isNotEmpty ||
-        (allowedValues is List && allowedValues.contains(value));
+    final dynamic shown = devicePin != null
+        ? null
+        : selectedOperation.inputNames.isEmpty
+            ? (allowedValues is List && allowedValues.contains(value) ? value : null)
+            : selectedOperation.expectedValue(capability.id, value);
+    dynamic previous;
 
     // Optimistic Update: Update UI immediately
     if (state.value != null) {
@@ -199,14 +221,15 @@ class Devices extends _$Devices {
           final newCapabilities = device.capabilities.map((cap) {
             if (cap.id == capability.id &&
                 cap.instance == capability.instance) {
-              return canApplyOptimistically ? cap.copyWith(value: value) : cap;
+              previous = cap.value;
+              return shown != null ? cap.copyWith(value: shown) : cap;
             }
             return cap;
           }).toList();
 
           final newRawState = Map<String, dynamic>.from(device.rawState);
-          if (canApplyOptimistically) {
-            newRawState[capability.id] = value;
+          if (shown != null) {
+            newRawState[capability.id] = shown;
           }
 
           return device.copyWith(
@@ -241,18 +264,63 @@ class Devices extends _$Devices {
           properties: currentCapability.properties,
           operations: [selectedOperation],
         );
-        await repo.updateCapability(
+        final operationId = await repo.updateCapability(
           mac,
           operationCapability,
           value,
           reauthToken: reauthToken,
+          devicePin: devicePin,
         );
+        if (operationId != null && shown != null) {
+          _shownEarly[operationId] = (
+            mac: mac,
+            instance: capability.instance,
+            property: capability.id,
+            shown: shown,
+            previous: previous,
+          );
+        }
+        return operationId;
       } catch (e) {
         // Revert to previous state on error
         state = previousState;
         rethrow;
       }
     }
+    return null;
+  }
+
+  /// What the device answered for [operationId] (null: no answer in time).
+  /// A refusal puts back what the screen showed before the command.
+  Future<DeviceOperationOutcome?> waitForOperation(String mac, String operationId) async {
+    final repo = ref.read(deviceRepositoryProvider);
+    final outcome = await repo.waitForOperation(mac, operationId);
+    final early = _shownEarly.remove(operationId);
+    if (_alive && early != null && outcome != null && !outcome.succeeded) _restore(early);
+    return outcome;
+  }
+
+  /// Puts [early.previous] back unless the device reported a newer value meanwhile.
+  void _restore(_ShownEarly early) {
+    final devices = state.value;
+    if (devices == null) return;
+    state = AsyncData([
+      for (final device in devices)
+        if (device.mac != early.mac)
+          device
+        else
+          device.copyWith(
+            capabilities: [
+              for (final cap in device.capabilities)
+                cap.id == early.property && cap.instance == early.instance && cap.value == early.shown
+                    ? cap.copyWith(value: early.previous)
+                    : cap,
+            ],
+            rawState: device.rawState[early.property] == early.shown
+                ? {...device.rawState, early.property: early.previous}
+                : device.rawState,
+          ),
+    ]);
   }
 
   /// Adds a device and, when [roomId] is given, puts it in that room.
@@ -364,3 +432,6 @@ class Devices extends _$Devices {
     ]);
   }
 }
+
+/// A value shown before the device answered (see [Devices.updateCapability]).
+typedef _ShownEarly = ({String mac, String instance, String property, dynamic shown, dynamic previous});

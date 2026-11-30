@@ -6,6 +6,8 @@ class CapabilityOperationDescriptor {
     this.risk = 'normal',
     this.confirmation = 'none',
     this.label = '',
+    this.devicePinLength,
+    this.effects = const [],
   });
 
   final String operationName;
@@ -14,6 +16,31 @@ class CapabilityOperationDescriptor {
   final String risk;
   final String confirmation;
   final String label;
+
+  /// Digits of the door PIN the operation needs (null: none); see
+  /// [CapabilityOperation.devicePinLength].
+  final int? devicePinLength;
+
+  /// The catalog effects ({type: expect_reported, property, value | value_from}).
+  final List<Map<String, dynamic>> effects;
+
+  bool get needsDevicePin => devicePinLength != null;
+
+  /// What [propertyId] reports once this operation has run with [requested]
+  /// as its input, from the catalog effects: a fixed value (mute_siren →
+  /// muted) or the input itself (value_from: input.mode). Null when the
+  /// catalog does not say (the input is not the new state, e.g. a duration).
+  dynamic expectedValue(String propertyId, dynamic requested) {
+    for (final effect in effects) {
+      if (effect['type'] != 'expect_reported' || effect['property'] != propertyId) continue;
+      final from = effect['value_from']?.toString();
+      if (from != null) {
+        return inputNames.length == 1 && from == 'input.${inputNames.single}' ? requested : null;
+      }
+      return effect['value'];
+    }
+    return null;
+  }
 }
 
 enum CapabilitySection {

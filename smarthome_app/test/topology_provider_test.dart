@@ -12,6 +12,7 @@ import 'package:smarthome_app/domain/models/ws_events.dart';
 import 'package:smarthome_app/features/dashboard/models/capability_model.dart';
 import 'package:smarthome_app/features/dashboard/providers/devices_provider.dart';
 import 'package:smarthome_app/features/dashboard/providers/realtime_provider.dart';
+import 'package:smarthome_app/features/dashboard/models/operation_outcome.dart';
 import 'package:smarthome_app/features/dashboard/repositories/device_repository.dart';
 import 'package:smarthome_app/features/dashboard/repositories/realtime_repository.dart';
 
@@ -81,15 +82,25 @@ class _FakeDeviceRepository implements IDeviceRepository {
   Future<void> setDeviceRoom(String mac, String? roomId) async {}
 
   @override
-  Future<void> updateCapability(
+  Future<String?> updateCapability(
     String mac,
     CapabilityModel capability,
     dynamic value, {
     String? reauthToken,
+    String? devicePin,
   }) async {
     lastUpdatedCapability = capability;
     lastUpdatedValue = value;
+    return null;
   }
+
+  @override
+  Future<DeviceOperationOutcome?> waitForOperation(
+    String mac,
+    String operationId, {
+    Duration timeout = const Duration(seconds: 12),
+  }) async =>
+      null;
 
   @override
   DeviceModel updateDeviceStatus(DeviceModel device, bool isOnline) => device;

@@ -244,6 +244,47 @@ EntranceActionResult EntranceController::requestUnlock(
     return EntranceActionResult::Applied;
 }
 
+EntranceActionResult EntranceController::requestRemoteUnlock(
+    RemotePin pin,
+    const char* reason,
+    std::uint64_t nowMillis
+) {
+    if (!snapshot_.pinConfigured) return EntranceActionResult::PinNotConfigured;
+    if (keypadLocked(nowMillis)) return EntranceActionResult::KeypadLockedOut;
+    if (pin == RemotePin::Missing) return EntranceActionResult::PinVerificationRequired;
+    if (pin == RemotePin::Match) {
+        snapshot_.attemptsRemaining = 3;
+        pushEvent(EntranceEventType::PinAccessGranted, "primary");
+        markChanged();
+        return requestUnlock(EntranceSource::Remote, reason, nowMillis);
+    }
+
+    snapshot_.attemptsRemaining = snapshot_.attemptsRemaining > 0
+        ? static_cast<std::uint8_t>(snapshot_.attemptsRemaining - 1)
+        : 0;
+    pushEvent(EntranceEventType::PinAccessDenied);
+    if (snapshot_.attemptsRemaining == 0) {
+        snapshot_.lockoutUntilMillis = nowMillis + PinLockoutMs;
+        pushEvent(EntranceEventType::PinLockedOut);
+        // From the idle screen (or a half-typed PIN) the keypad shows the
+        // lockout; an unlocked or open door keeps its own screen and timers.
+        if (snapshot_.phase == EntrancePhase::Idle || snapshot_.phase == EntrancePhase::PinEntry) {
+            pinVerificationPending_ = false;
+            clearPinBuffer();
+            snapshot_.phase = EntrancePhase::PinLockedOut;
+            setDisplay(
+                "safety",
+                "BAN PHIM TAM KHOA",
+                "Sai ma qua nhieu lan",
+                "Thu lai sau 30 giay",
+                ""
+            );
+        }
+    }
+    markChanged();
+    return EntranceActionResult::PinRejected;
+}
+
 void EntranceController::updateDoorPosition(
     float angleDegrees,
     EntranceSensorState sensorState,

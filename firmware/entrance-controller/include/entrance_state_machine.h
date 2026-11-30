@@ -55,6 +55,14 @@ enum class EntranceActionResult : std::uint8_t {
     KeypadLockedOut,
     PinNotConfigured,
     UnsafeDoorPosition,
+    PinRejected,
+};
+
+/** What the PIN sent with a remote unlock turned out to be (docs/architecture/door-pin.md). */
+enum class RemotePin : std::uint8_t {
+    Missing,
+    Mismatch,
+    Match,
 };
 
 enum class EntranceEventType : std::uint8_t {
@@ -128,6 +136,13 @@ public:
         const char* reason,
         std::uint64_t nowMillis
     );
+    /**
+     * A remote unlock with the door PIN, counted like the keypad: the same
+     * attempts, the same lockout, the same PIN events. Missing PIN:
+     * PinVerificationRequired; locked out: KeypadLockedOut; wrong: PinRejected.
+     * Door timers (relock after 30 s) are never disturbed by a failed try.
+     */
+    EntranceActionResult requestRemoteUnlock(RemotePin pin, const char* reason, std::uint64_t nowMillis);
 
     void updateDoorPosition(
         float angleDegrees,

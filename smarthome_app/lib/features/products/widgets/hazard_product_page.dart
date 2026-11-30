@@ -81,6 +81,7 @@ class _HazardProductDetailState extends State<HazardProductDetail> {
           title: 'Còi báo động',
           child: _SirenCard(
             device: _device,
+            hazardActive: flameDetected || risk == 'alarm' || risk == 'emergency',
             siren: siren,
             muteUntil: muteUntil,
             testSiren: testSiren,
@@ -222,6 +223,7 @@ class _IncidentCard extends StatelessWidget {
 class _SirenCard extends StatelessWidget {
   const _SirenCard({
     required this.device,
+    required this.hazardActive,
     required this.siren,
     required this.muteUntil,
     required this.testSiren,
@@ -232,6 +234,9 @@ class _SirenCard extends StatelessWidget {
   });
 
   final DeviceModel device;
+
+  /// Fire, or gas/smoke at alarm level: the device refuses a siren test then.
+  final bool hazardActive;
   final CapabilityModel? siren;
   final CapabilityModel? muteUntil;
   /// Separate action entry: test_siren targets an event, not a property.
@@ -346,7 +351,8 @@ class _SirenCard extends StatelessWidget {
               label: const Text('Bật lại còi ngay'),
             ),
           ],
-          if (test != null && !sounding) ...[
+          // The device refuses a test while a hazard is present or the siren is muted.
+          if (test != null && !sounding && !muted && !hazardActive) ...[
             const SizedBox(height: AppSpacing.xs),
             TextButton.icon(
               onPressed: idle ? () => onRun(test, 'test', 3) : null,

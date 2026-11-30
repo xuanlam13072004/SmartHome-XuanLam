@@ -1,5 +1,6 @@
 import type { ProductCatalog } from '../catalog/loader';
 import type { DeviceState } from '../generation/telemetry-generator';
+import { DeviceOperationRejection } from './camera-controller';
 
 export const ENTRANCE_SERVO_TRANSITION_MS = 500;
 export const ENTRANCE_UNLOCK_WAIT_MS = 30_000;
@@ -772,6 +773,122 @@ export const setEntranceDoorPosition = (
     return next;
 };
 
+export type RemotePinRejection =
+    | 'DEVICE_PIN_REQUIRED'
+    | 'DEVICE_PIN_NOT_SET'
+    | 'DEVICE_PIN_LOCKED_OUT'
+    | 'DEVICE_PIN_INVALID';
+
+export interface RemotePinCheck {
+    granted: boolean;
+    /** The attempt counter, lockout and PIN events, applied whether granted or not. */
+    transition: EntranceTransition;
+    reason_code?: RemotePinRejection;
+    details?: Record<string, unknown>;
+}
+
+/**
+ * The door PIN sent with a remote unlock (docs/architecture/door-pin.md),
+ * checked like a PIN typed on the keypad: the same three attempts, the same
+ * 30-second lockout and the same PIN events. A lockout from the keypad stops
+ * remote attempts too, and the other way round. Timers of the door (relock
+ * after opening) are never disturbed by a remote attempt.
+ */
+export const checkRemotePin = (
+    current: DeviceState,
+    currentSession: EntranceSession,
+    product: ProductCatalog,
+    accessPin: string | undefined,
+    candidate: string | null,
+    now = new Date(),
+): RemotePinCheck => {
+    const instances = instancesFor(product);
+    if (!instances) throw new Error('This Product has no entrance-controller hardware');
+    const state = clone(current);
+    let session = clone(currentSession);
+    const quiet = (events: DeviceEventDraft[] = []): EntranceTransition => (
+        { state, session, events, cancel_timer: false }
+    );
+    if (!accessPin) return { granted: false, transition: quiet(), reason_code: 'DEVICE_PIN_NOT_SET' };
+
+    const lockoutUntil = session.lockout_until ? Date.parse(session.lockout_until) : 0;
+    if (lockoutUntil > now.getTime()) {
+        return {
+            granted: false,
+            transition: quiet(),
+            reason_code: 'DEVICE_PIN_LOCKED_OUT',
+            details: { lockout_seconds: Math.ceil((lockoutUntil - now.getTime()) / 1000) },
+        };
+    }
+    let lcdChanged = false;
+    if (session.lockout_until) {
+        session = { ...session, attempts_remaining: 3, lockout_until: undefined };
+        if (session.phase === 'pin_locked_out') {
+            session = { ...session, phase: 'idle' };
+            showIdle(state, session, instances.lcd);
+            lcdChanged = true;
+        }
+    }
+    if (candidate === null) {
+        return { granted: false, transition: quiet(), reason_code: 'DEVICE_PIN_REQUIRED' };
+    }
+
+    if (candidate === accessPin) {
+        session = { ...session, attempts_remaining: 3 };
+        const granted = quiet([{
+            instance_id: instances.pin,
+            event_name: 'pin_access_granted',
+            data: { credential_id: 'primary' },
+        }]);
+        if (lcdChanged) state.state_version += 1;
+        return { granted: true, transition: granted };
+    }
+
+    const attemptsRemaining = Math.max(0, session.attempts_remaining - 1);
+    const events: DeviceEventDraft[] = [{
+        instance_id: instances.pin,
+        event_name: 'pin_access_denied',
+        data: { attempts_remaining: attemptsRemaining },
+    }];
+    session = { ...session, attempts_remaining: attemptsRemaining };
+    const details: Record<string, unknown> = { attempts_remaining: attemptsRemaining };
+    if (attemptsRemaining > 0) {
+        if (lcdChanged) state.state_version += 1;
+        return { granted: false, transition: quiet(events), reason_code: 'DEVICE_PIN_INVALID', details };
+    }
+
+    session = {
+        ...session,
+        lockout_until: new Date(now.getTime() + ENTRANCE_PIN_LOCKOUT_MS).toISOString(),
+    };
+    events.push({
+        instance_id: instances.pin,
+        event_name: 'pin_locked_out',
+        data: { lockout_seconds: ENTRANCE_PIN_LOCKOUT_MS / 1000 },
+    });
+    details.lockout_seconds = ENTRANCE_PIN_LOCKOUT_MS / 1000;
+    // From the idle screen (or a half-typed PIN) the keypad shows the lockout
+    // and counts it down; while the door is open or unlocked its own timers run
+    // on and the lockout is only remembered.
+    if (session.phase === 'idle' || session.phase === 'pin_entry') {
+        session = { ...session, phase: 'pin_locked_out', pin_buffer: '' };
+        setDisplay(state, instances.lcd, 'safety', [
+            'BAN PHIM TAM KHOA',
+            'Sai ma qua nhieu lan',
+            'Thu lai sau 30 giay',
+            '',
+        ]);
+        return {
+            granted: false,
+            transition: transition(state, session, events, { kind: 'pin_lockout', delay_ms: ENTRANCE_PIN_LOCKOUT_MS }),
+            reason_code: 'DEVICE_PIN_INVALID',
+            details,
+        };
+    }
+    if (lcdChanged) state.state_version += 1;
+    return { granted: false, transition: quiet(events), reason_code: 'DEVICE_PIN_INVALID', details };
+};
+
 export const beginRemoteLockOperation = (
     current: DeviceState,
     currentSession: EntranceSession,
@@ -788,7 +905,8 @@ export const beginRemoteLockOperation = (
 
     if (operationName === 'lock') {
         if (doorState !== 'closed' || sensorState !== 'ready') {
-            throw new Error('Cannot lock until the door is confirmed closed');
+            // The firmware's reason code for the same refusal.
+            throw new DeviceOperationRejection('UNSAFE_DOOR_POSITION', 'Cannot lock until the door is confirmed closed');
         }
         if (currentLockState === 'locked') {
             if (session.phase === 'idle') {

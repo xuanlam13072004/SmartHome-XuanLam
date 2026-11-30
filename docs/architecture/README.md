@@ -132,7 +132,15 @@ App requests a catalog-defined operation. Gateway validates membership,
 permission, reauthentication, input and optional state version, commits the
 operation plus outbox atomically, and MQTT Worker resolves the current route.
 Only a device ACK or timeout makes the workflow terminal. An accepted operation
-never fabricates reported state.
+never fabricates reported state. The app and the assistant wait for that
+answer (`GET /devices/:mac/operations/:id`): a refused command is put back on
+screen with its reason.
+
+Opening the door from afar needs the door PIN, checked by the door itself: the
+Gateway seals what the user typed for the device and that one operation
+(`context.access_proof`) and keeps no copy; remote and keypad attempts share
+the door's attempts and lockout. Scenes never open the door:
+[door-pin.md](door-pin.md).
 
 ## Protected resources and credentials
 
@@ -141,7 +149,8 @@ the viewer; the device produces the resource. Session access tokens are stored
 only as hashes.
 
 PIN/face/RFID/fingerprint material never enters generic operations, shadows,
-telemetry, events or logs. Gateway hybrid-encrypts it with AES-256-GCM and wraps
+telemetry, events or logs (a door PIN typed for a remote unlock only travels
+sealed, as above). Gateway hybrid-encrypts it with AES-256-GCM and wraps
 the key using the device factory RSA public key. Only device firmware owns the
 private key and can commit the credential to secure local storage. PostgreSQL
 stores metadata and job status, never the material.

@@ -1,6 +1,7 @@
 import './setup-env';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { FastifyInstance } from 'fastify';
@@ -67,6 +68,39 @@ function voiceUpload(user: SignedInUser) {
     });
 }
 
+/**
+ * Stands in for the device: gives the next operation sent to [deviceId] its
+ * final status (as the MQTT worker would from the device's ACK).
+ */
+async function answer(deviceId: string, status: string, reasonCode: string | null, result: object | null): Promise<string> {
+    for (let tries = 0; tries < 200; tries += 1) {
+        const updated = await db.pool.query(
+            `UPDATE device_operations SET status = $2, reason_code = $3, result = $4::jsonb, completed_at = NOW()
+             WHERE id = (SELECT id FROM device_operations WHERE device_id = $1 AND status = 'queued'
+                         ORDER BY created_at DESC LIMIT 1)
+             RETURNING id`,
+            [deviceId, status, reasonCode, result ? JSON.stringify(result) : null],
+        );
+        if (updated.rowCount) return updated.rows[0].id;
+        await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error('No operation reached the device');
+}
+
+/** What the device reads from a sealed envelope with its private key. */
+function openSealed(privateKey: string, envelope: any): unknown {
+    const key = crypto.privateDecrypt(
+        { key: privateKey, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+        Buffer.from(envelope.encrypted_key_base64, 'base64'),
+    );
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(envelope.iv_base64, 'base64'));
+    decipher.setAuthTag(Buffer.from(envelope.auth_tag_base64, 'base64'));
+    assert.equal(envelope.algorithm, 'RSA-OAEP-256+A256GCM');
+    return JSON.parse(Buffer.concat([
+        decipher.update(Buffer.from(envelope.ciphertext_base64, 'base64')), decipher.final(),
+    ]).toString('utf8'));
+}
+
 async function operations(deviceId: string) {
     return (await db.pool.query(
         'SELECT operation_name, input FROM device_operations WHERE device_id = $1 ORDER BY created_at', [deviceId],
@@ -87,6 +121,8 @@ test.describe('assistant', { skip: skipWithoutMongo }, () => {
             return gemini(parts[1].text.replace('Người dùng nói: ', ''), home);
         });
         env.VOICE_SERVICE_TOKEN = 'gateway-voice-token-123';
+        // Tests answer for the device; a command nobody answers waits this long.
+        env.ASSISTANT_CONFIRM_WAIT_MS = 3000;
         env.VOICE_SERVICE_URL = await serve(() => listen());
     });
     test.after(async () => {
@@ -132,25 +168,30 @@ test.describe('assistant', { skip: skipWithoutMongo }, () => {
 
     test('operations the app confirms wait for the user; protected scenes need the password', async () => {
         const user = await signUp(app);
-        const door = await createOwnedDevice(db.pool, user.id, { name: 'Cửa chính', productId: 'prod_entrance_controller', catalogRevision: 6 });
-        gemini = (said, home) => ({ body: call(user, 'control_device', { action_id: findAction(home, 'Cửa chính', 'Mở khóa'), quote: said }) });
-        const asked = (await message(user, 'mở khóa cửa chính')).json();
+        const siren = await createOwnedDevice(db.pool, user.id, { name: 'Báo cháy bếp', productId: 'prod_hazard_mitigation', catalogRevision: 6 });
+        gemini = (said, home) => ({ body: call(user, 'control_device', { action_id: findAction(home, 'Báo cháy bếp', 'Kiểm tra còi'), quote: said, value: 5 }) });
+        const asked = (await message(user, 'thử còi bếp 5 giây')).json();
         assert.equal(asked.outcome, 'confirm');
         assert.equal(asked.actions[0].status, 'pending');
         assert.equal(asked.actions[0].confirmation, 'confirm');
-        assert.equal((await operations(door.id)).length, 0);
+        assert.equal((await operations(siren.id)).length, 0);
         const confirm = (pendingId: string, headers: object = {}) => app.inject({
             method: 'POST', url: '/assistant/confirm', headers: { ...user.headers, ...headers }, payload: { pending_id: pendingId },
         });
-        const done = await confirm(asked.actions[0].pending_id);
+        // The reply says what the device did, once it has.
+        const tapped = confirm(asked.actions[0].pending_id);
+        await answer(siren.id, 'succeeded', null, null);
+        const done = await tapped;
         assert.equal(done.statusCode, 200, done.body);
-        assert.equal(done.json().action.status, 'sent');
-        assert.deepEqual((await operations(door.id)).map(row => row.operation_name), ['unlock']);
+        assert.equal(done.json().action.status, 'done');
+        assert.equal(done.json().reply, 'Đã kiểm tra còi (Báo cháy bếp).');
+        assert.deepEqual((await operations(siren.id)).map(row => row.operation_name), ['test_siren']);
         assert.equal((await confirm(asked.actions[0].pending_id)).statusCode, 404, 'a confirmation runs once');
 
+        const cover = await createOwnedDevice(db.pool, user.id, { name: 'Mái che', productId: 'prod_roof_controller', catalogRevision: 2 });
         const scene = await app.inject({
             method: 'POST', url: '/scenes', headers: user.headers,
-            payload: { name: 'Ra khỏi nhà', steps: [{ mac: door.mac, instance_id: 'main_lock', operation: 'unlock' }] },
+            payload: { name: 'Ra khỏi nhà', steps: [{ mac: cover.mac, instance_id: 'roof_automation', operation: 'set_control_mode', input: { mode: 'automatic' } }] },
         });
         assert.equal(scene.statusCode, 200, scene.body);
         gemini = (said, home) => ({ body: call(user, 'run_scene', { scene_id: home.scenes[0].id, quote: said }) });
@@ -161,6 +202,93 @@ test.describe('assistant', { skip: skipWithoutMongo }, () => {
         const ran = await confirm(pending.actions[0].pending_id, { 'x-reauth-token': reauth.json().reauth_token });
         assert.equal(ran.json().action.status, 'sent', ran.body);
         assert.equal(ran.json().reply, 'Đã chạy kịch bản "Ra khỏi nhà".');
+    });
+
+    test('opening the door from the chat needs the door PIN, which only the door checks', async () => {
+        const user = await signUp(app);
+        const keys = crypto.generateKeyPairSync('rsa', {
+            modulusLength: 2048,
+            publicKeyEncoding: { type: 'spki', format: 'pem' },
+            privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+        });
+        const door = await createOwnedDevice(db.pool, user.id, {
+            name: 'Cửa chính', productId: 'prod_entrance_controller', catalogRevision: 6, publicKeyPem: keys.publicKey,
+        });
+        gemini = (said, home) => ({ body: call(user, 'control_device', { action_id: findAction(home, 'Cửa chính', 'Mở khóa'), quote: said }) });
+        const asked = (await message(user, 'mở khóa cửa chính')).json();
+        assert.equal(asked.outcome, 'confirm');
+        assert.equal(asked.reply, '"Mở khóa" (Cửa chính) cần nhập mã PIN của cửa.');
+        const [action] = asked.actions;
+        assert.deepEqual(action, {
+            kind: 'device', label: 'Mở khóa', target: 'Cửa chính', status: 'pending',
+            pending_id: action.pending_id, confirmation: 'device_pin', pin_length: 6,
+        });
+        const confirm = (pendingId: string, payload: object = {}) => app.inject({
+            method: 'POST', url: '/assistant/confirm', headers: user.headers, payload: { pending_id: pendingId, ...payload },
+        });
+        // A tap is not enough, nor a PIN of the wrong length; the command keeps waiting.
+        assert.equal((await confirm(action.pending_id)).json().error.code, 'DEVICE_PIN_REQUIRED');
+        assert.equal((await confirm(action.pending_id, { device_pin: '123' })).json().error.code, 'DEVICE_PIN_FORMAT_INVALID');
+        assert.equal((await operations(door.id)).length, 0);
+
+        // A wrong PIN: the door says so and how many tries are left; the user types it again.
+        const wrong = confirm(action.pending_id, { device_pin: '111111' });
+        const firstId = await answer(door.id, 'rejected', 'DEVICE_PIN_INVALID', { attempts_remaining: 2 });
+        const retry = (await wrong).json();
+        assert.equal(retry.action.status, 'pending');
+        assert.equal(retry.action.confirmation, 'device_pin');
+        assert.equal(retry.action.pin_length, 6);
+        assert.notEqual(retry.action.pending_id, action.pending_id);
+        assert.equal(retry.reply, 'Chưa mở được: sai mã PIN, còn 2 lần thử. Bạn nhập lại mã PIN nhé.');
+
+        // The PIN went sealed for this door and this one operation, and is kept nowhere in clear.
+        const outbox = (await db.pool.query('SELECT payload FROM operation_outbox WHERE operation_id = $1', [firstId])).rows[0].payload;
+        assert.deepEqual(openSealed(keys.privateKey, outbox.context.access_proof), {
+            purpose: 'operation_pin', operation_id: firstId, device_id: door.mac,
+            instance_id: 'main_lock', operation_name: 'unlock', pin: '111111',
+        });
+        assert.ok(!JSON.stringify(outbox).includes('111111'));
+        assert.deepEqual((await operations(door.id))[0].input, {});
+        assert.ok(!(await app.redis.get(`assistant:history:${user.id}`))!.includes('111111'));
+        const logged = await db.pool.query('SELECT message, reply, actions::text FROM assistant_turns WHERE account_id = $1', [user.id]);
+        assert.ok(!JSON.stringify(logged.rows).includes('111111'));
+
+        // The right PIN: "đã mở khóa" only once the lock reports it, and when it locks itself again.
+        const right = confirm(retry.action.pending_id, { device_pin: '246810' });
+        await answer(door.id, 'succeeded', null, { relock_after_seconds: 30 });
+        const opened = (await right).json();
+        assert.equal(opened.action.status, 'done');
+        assert.equal(opened.reply, 'Đã mở khóa (Cửa chính). Cửa sẽ tự khóa lại sau 30 giây nếu không mở cửa.');
+        assert.equal((await confirm(retry.action.pending_id, { device_pin: '246810' })).statusCode, 404, 'a confirmation runs once');
+
+        // Too many wrong tries: the door holds the PIN for a while and nothing is left waiting.
+        const again = (await message(user, 'mở khóa cửa chính')).json();
+        const lockedOut = confirm(again.actions[0].pending_id, { device_pin: '000000' });
+        await answer(door.id, 'rejected', 'DEVICE_PIN_INVALID', { attempts_remaining: 0, lockout_seconds: 30 });
+        const out = (await lockedOut).json();
+        assert.equal(out.action.status, 'failed');
+        assert.equal(out.reply, 'Không thực hiện được "Mở khóa" (Cửa chính): sai mã PIN. Bàn phím và mở từ xa tạm khóa 30 giây.');
+
+        // No answer in time: the reply says so instead of claiming the door opened.
+        env.ASSISTANT_CONFIRM_WAIT_MS = 300;
+        try {
+            const late = (await message(user, 'mở khóa cửa chính')).json();
+            const silent = (await confirm(late.actions[0].pending_id, { device_pin: '246810' })).json();
+            assert.equal(silent.action.status, 'sent');
+            assert.match(silent.reply, /^Đã gửi lệnh "Mở khóa" \(Cửa chính\)\. Thiết bị chưa phản hồi/);
+        } finally {
+            env.ASSISTANT_CONFIRM_WAIT_MS = 3000;
+        }
+
+        // A drafted scene never opens the door.
+        gemini = (said, home) => ({
+            body: call(user, 'draft_automation', {
+                quote: said, name: 'Về nhà', trigger: 'none', steps: [{ action_id: findAction(home, 'Cửa chính', 'Mở khóa') }],
+            }),
+        });
+        const drafted = (await message(user, 'tạo kịch bản về nhà mở khóa cửa chính')).json();
+        assert.equal(drafted.draft, null);
+        assert.match(drafted.reply, /cần nhập mã PIN của cửa mỗi lần/);
     });
 
     test('spoken commands need the owner\'s verified voice; spoken chat does not', async () => {
@@ -256,25 +384,35 @@ test.describe('assistant', { skip: skipWithoutMongo }, () => {
         assert.equal(rainSaved.statusCode, 200, rainSaved.body);
         assert.equal((await db.pool.query('SELECT trigger_kind FROM automations WHERE id = $1', [rainSaved.json().automation_id])).rows[0].trigger_kind, 'state');
 
-        // Unlocking needs a confirmation every time: never by itself, fine in a scene run by hand.
+        // Changing the roof mode needs a confirmation every time: never by itself, fine in a scene run by hand.
         gemini = (said, home) => ({
             body: call(user, 'draft_automation', {
-                name: 'Mưa thì mở cửa', trigger: 'watch', watch_id: home.automation[0].watch[0].id, operator: 'eq',
+                name: 'Mưa thì đổi chế độ', trigger: 'watch', watch_id: home.automation[0].watch[0].id, operator: 'eq',
                 value: Object.keys(home.automation[0].watch[0].values ?? { open: 1 })[0],
-                steps: [{ action_id: findAction(home, 'Cửa chính', 'Mở khóa') }], quote: said,
+                steps: [{ action_id: findAction(home, 'Mái che', 'Đổi chế độ'), value: 'manual' }], quote: said,
             }),
         });
-        const refused = (await message(user, 'khi trời mưa thì mở khóa cửa chính')).json();
+        const refused = (await message(user, 'khi trời mưa thì đổi chế độ mái che sang thủ công')).json();
         assert.equal(refused.draft, null);
         assert.equal(refused.outcome, 'clarify');
-        assert.match(refused.reply, /^"Mở khóa" cần bạn xác nhận hoặc nhập mật khẩu mỗi lần, nên không thể chạy tự động\./);
+        assert.match(refused.reply, /^"Đổi chế độ" cần bạn xác nhận hoặc nhập mật khẩu mỗi lần, nên không thể chạy tự động\./);
+        // Opening the door needs the door PIN every time: not even in a scene run by hand.
         gemini = (said, home) => ({
             body: call(user, 'draft_automation', {
                 name: 'Về nhà', icon: 'arrive_home', trigger: 'none',
                 steps: [{ action_id: findAction(home, 'Cửa chính', 'Mở khóa') }], quote: said,
             }),
         });
-        const scene = (await message(user, 'tạo kịch bản về nhà để mở khóa cửa chính')).json();
+        const pinned = (await message(user, 'tạo kịch bản về nhà để mở khóa cửa chính')).json();
+        assert.equal(pinned.draft, null);
+        assert.match(pinned.reply, /^"Mở khóa" cần nhập mã PIN của cửa mỗi lần/);
+        gemini = (said, home) => ({
+            body: call(user, 'draft_automation', {
+                name: 'Về nhà', icon: 'arrive_home', trigger: 'none',
+                steps: [{ action_id: findAction(home, 'Mái che', 'Đổi chế độ'), value: 'automatic' }], quote: said,
+            }),
+        });
+        const scene = (await message(user, 'tạo kịch bản về nhà, mái che chế độ tự động')).json();
         assert.equal(scene.draft.kind, 'scene');
         const before = await count('automations');
         const sceneSaved = await save(scene.draft.id);

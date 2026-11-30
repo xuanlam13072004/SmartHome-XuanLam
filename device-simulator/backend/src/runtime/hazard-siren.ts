@@ -41,7 +41,7 @@ const sirenInstance = (product: ProductCatalog, instanceId: string) => {
 const requiredDuration = (operation: DeviceOperation): number => {
     const duration = operation.input.duration_seconds;
     if (!Number.isInteger(duration)) {
-        throw new Error('Siren duration_seconds must be an integer');
+        throw new DeviceOperationRejection('INVALID_DURATION', 'Siren duration_seconds must be an integer');
     }
     return Number(duration);
 };
@@ -62,7 +62,7 @@ const planForDuration = (
     }
     if (operationName === 'test_siren') {
         if (!Number.isInteger(duration) || duration < 1 || duration > 30) {
-            throw new Error('Siren test duration must be between 1 and 30 seconds');
+            throw new DeviceOperationRejection('INVALID_DURATION', 'Siren test duration must be between 1 and 30 seconds');
         }
         return {
             instanceId,
@@ -73,7 +73,7 @@ const planForDuration = (
     if (!Number.isInteger(duration) || !ALLOWED_MUTE_DURATIONS_SECONDS.includes(
         duration as typeof ALLOWED_MUTE_DURATIONS_SECONDS[number],
     )) {
-        throw new Error('Siren mute duration is not allowed');
+        throw new DeviceOperationRejection('INVALID_DURATION', 'Siren mute duration is not allowed');
     }
     return {
         instanceId,
@@ -295,10 +295,11 @@ export const assertSirenOperationAllowed = (
     if (!plan) return;
     const audibleState = state.instances[plan.instanceId]?.reported.audible_state;
     if (plan.mode === 'test' && hasActiveHazard(state)) {
-        throw new Error('Cannot test the siren while a hazard is active');
+        // Reason codes as the hazard firmware sends them.
+        throw new DeviceOperationRejection('ACTIVE_HAZARD', 'Cannot test the siren while a hazard is active');
     }
     if (plan.mode === 'test' && audibleState === 'muted') {
-        throw new Error('Cannot test the siren while it is muted');
+        throw new DeviceOperationRejection('SIREN_MUTED', 'Cannot test the siren while it is muted');
     }
 };
 

@@ -26,7 +26,7 @@ export type ProposedAction =
 
 export type DropReason =
     | 'unknown_function' | 'unknown_id' | 'quote_missing' | 'negated' | 'bad_value' | 'missing_value'
-    | 'too_many' | 'ambiguous' | 'not_buying' | 'protected_step' | 'lower_plan';
+    | 'too_many' | 'ambiguous' | 'not_buying' | 'protected_step' | 'pin_step' | 'lower_plan';
 
 export interface DroppedCall {
     name: string;

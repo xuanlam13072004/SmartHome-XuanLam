@@ -165,6 +165,67 @@ bool aesGcmDecrypt(
     return success;
 }
 
+enum class EnvelopeOpen : std::uint8_t {
+    Opened,
+    Invalid,
+    PrivateKeyUnavailable,
+    DecryptionFailed,
+};
+
+// RSA-OAEP-256 + AES-256-GCM with the factory credential key: credential
+// jobs and the access proof of a remote unlock use the same envelope.
+EnvelopeOpen openEnvelope(JsonObjectConst envelope, JsonDocument& content) {
+    if (
+        envelope.isNull()
+        || String(envelope["algorithm"] | "") != "RSA-OAEP-256+A256GCM"
+    ) {
+        return EnvelopeOpen::Invalid;
+    }
+    String privateKey = loadFactoryPrivateKey();
+    if (privateKey.isEmpty()) return EnvelopeOpen::PrivateKeyUnavailable;
+
+    std::vector<std::uint8_t> encryptedKey;
+    std::vector<std::uint8_t> iv;
+    std::vector<std::uint8_t> ciphertext;
+    std::vector<std::uint8_t> tag;
+    if (
+        !decodeBase64(envelope["encrypted_key_base64"], encryptedKey)
+        || !decodeBase64(envelope["iv_base64"], iv)
+        || !decodeBase64(envelope["ciphertext_base64"], ciphertext)
+        || !decodeBase64(envelope["auth_tag_base64"], tag)
+    ) {
+        for (std::size_t index = 0; index < privateKey.length(); ++index) privateKey[index] = '\0';
+        return EnvelopeOpen::Invalid;
+    }
+
+    std::array<std::uint8_t, 32> envelopeKey{};
+    std::vector<std::uint8_t> plaintext;
+    const bool decrypted = rsaDecryptKey(privateKey, encryptedKey, envelopeKey)
+        && aesGcmDecrypt(envelopeKey, iv, ciphertext, tag, plaintext);
+    for (std::size_t index = 0; index < privateKey.length(); ++index) {
+        privateKey[index] = '\0';
+    }
+    wipe(envelopeKey.data(), envelopeKey.size());
+    if (!decrypted) return EnvelopeOpen::DecryptionFailed;
+
+    const auto parseError = deserializeJson(
+        content,
+        reinterpret_cast<char*>(plaintext.data()),
+        plaintext.size() - 1
+    );
+    wipe(plaintext.data(), plaintext.size());
+    plaintext.clear();
+    if (parseError || !content.is<JsonObject>()) {
+        content.clear();
+        return EnvelopeOpen::DecryptionFailed;
+    }
+    return EnvelopeOpen::Opened;
+}
+
+void wipeString(String& value) {
+    for (std::size_t index = 0; index < value.length(); ++index) value[index] = '\0';
+}
+
 }  // namespace
 
 bool SecurePinStore::begin() {
@@ -229,47 +290,12 @@ CredentialApplyResult SecurePinStore::applyEncryptedEnvelope(
     const char* expectedInstanceId,
     const char* expectedCredentialName
 ) {
-    if (
-        envelope.isNull()
-        || String(envelope["algorithm"] | "") != "RSA-OAEP-256+A256GCM"
-    ) {
-        return CredentialApplyResult::InvalidEnvelope;
-    }
-    String privateKey = loadFactoryPrivateKey();
-    if (privateKey.isEmpty()) return CredentialApplyResult::PrivateKeyUnavailable;
-
-    std::vector<std::uint8_t> encryptedKey;
-    std::vector<std::uint8_t> iv;
-    std::vector<std::uint8_t> ciphertext;
-    std::vector<std::uint8_t> tag;
-    if (
-        !decodeBase64(envelope["encrypted_key_base64"], encryptedKey)
-        || !decodeBase64(envelope["iv_base64"], iv)
-        || !decodeBase64(envelope["ciphertext_base64"], ciphertext)
-        || !decodeBase64(envelope["auth_tag_base64"], tag)
-    ) {
-        return CredentialApplyResult::InvalidEnvelope;
-    }
-
-    std::array<std::uint8_t, 32> envelopeKey{};
-    std::vector<std::uint8_t> plaintext;
-    const bool decrypted = rsaDecryptKey(privateKey, encryptedKey, envelopeKey)
-        && aesGcmDecrypt(envelopeKey, iv, ciphertext, tag, plaintext);
-    for (std::size_t index = 0; index < privateKey.length(); ++index) {
-        privateKey[index] = '\0';
-    }
-    wipe(envelopeKey.data(), envelopeKey.size());
-    if (!decrypted) return CredentialApplyResult::DecryptionFailed;
-
     JsonDocument materialDocument;
-    const auto parseError = deserializeJson(
-        materialDocument,
-        reinterpret_cast<char*>(plaintext.data()),
-        plaintext.size() - 1
-    );
-    if (parseError) {
-        wipe(plaintext.data(), plaintext.size());
-        return CredentialApplyResult::DecryptionFailed;
+    switch (openEnvelope(envelope, materialDocument)) {
+        case EnvelopeOpen::Opened: break;
+        case EnvelopeOpen::Invalid: return CredentialApplyResult::InvalidEnvelope;
+        case EnvelopeOpen::PrivateKeyUnavailable: return CredentialApplyResult::PrivateKeyUnavailable;
+        case EnvelopeOpen::DecryptionFailed: return CredentialApplyResult::DecryptionFailed;
     }
     JsonObjectConst material = materialDocument.as<JsonObjectConst>();
     const bool matchesContract = String(material["job_id"] | "") == expectedJobId
@@ -277,13 +303,38 @@ CredentialApplyResult SecurePinStore::applyEncryptedEnvelope(
         && String(material["credential_name"] | "") == expectedCredentialName;
     String pin = material["material"] | "";
     materialDocument.clear();
-    wipe(plaintext.data(), plaintext.size());
-    plaintext.clear();
     CredentialApplyResult result = CredentialApplyResult::Applied;
     if (!matchesContract) result = CredentialApplyResult::ContractMismatch;
     else if (!isSixDigitPin(pin.c_str())) result = CredentialApplyResult::InvalidPin;
     else if (!replace(pin.c_str())) result = CredentialApplyResult::StorageFailed;
-    for (std::size_t index = 0; index < pin.length(); ++index) pin[index] = '\0';
+    wipeString(pin);
+    return result;
+}
+
+AccessProofResult SecurePinStore::verifyAccessProof(
+    JsonObjectConst proof,
+    const char* expectedOperationId,
+    const char* expectedDeviceId,
+    const char* expectedInstanceId,
+    const char* expectedOperationName
+) {
+    if (proof.isNull()) return AccessProofResult::Missing;
+    if (!configured_) return AccessProofResult::NotConfigured;
+    JsonDocument content;
+    if (openEnvelope(proof, content) != EnvelopeOpen::Opened) return AccessProofResult::Invalid;
+    JsonObjectConst fields = content.as<JsonObjectConst>();
+    // A proof is good for one operation of one device: no replay elsewhere.
+    const bool bound = String(fields["purpose"] | "") == "operation_pin"
+        && String(fields["operation_id"] | "") == expectedOperationId
+        && String(fields["device_id"] | "").equalsIgnoreCase(expectedDeviceId)
+        && String(fields["instance_id"] | "") == expectedInstanceId
+        && String(fields["operation_name"] | "") == expectedOperationName
+        && fields["pin"].is<const char*>();
+    String pin = fields["pin"] | "";
+    content.clear();
+    AccessProofResult result = AccessProofResult::Invalid;
+    if (bound) result = verify(pin.c_str()) ? AccessProofResult::Matches : AccessProofResult::Mismatch;
+    wipeString(pin);
     return result;
 }
 

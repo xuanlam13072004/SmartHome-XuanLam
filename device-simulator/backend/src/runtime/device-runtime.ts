@@ -38,6 +38,7 @@ import { getRunMetricsService } from '../metrics/service';
 import { decrypt, encrypt } from '../security/crypto';
 import { startupDelayMs } from './scheduling';
 import { cameraOperationOutcome, DeviceOperationRejection } from './camera-controller';
+import { openSealedEnvelope, pinFromAccessProof } from './sealed-envelope';
 import { productHasSecurityCamera, VirtualSecurityCamera } from './security-camera';
 import { getMediaStore } from '../media';
 import { getTelemetryScheduler } from './telemetry-scheduler';
@@ -82,6 +83,8 @@ import {
 import {
     assertVirtualDoorPositionAllowed,
     beginRemoteLockOperation,
+    checkRemotePin,
+    ENTRANCE_UNLOCK_WAIT_MS,
     type DeviceEventDraft,
     type EntranceSession,
     type EntranceTimerKind,
@@ -1097,13 +1100,14 @@ export class DeviceRuntime {
             const cameraOutcome = this.camera
                 ? await this.camera.handleOperation(operation)
                 : cameraOperationOutcome(product, operation);
+            let entranceDetails: Record<string, unknown> | undefined;
             const roofMotion = roofMotionPlanForOperation(product, operation, this.state);
             const sirenPlan = sirenTimerPlanForOperation(product, operation);
             const sirenResumeInstance = sirenResumeInstanceForOperation(product, operation);
             assertSirenOperationAllowed(this.state, sirenPlan);
             const rainProtection = automaticRainClosePlan(product, this.state);
             if (roofMotion?.movingState === 'opening' && rainProtection) {
-                throw new Error('Automatic rain protection prevents opening the roof');
+                throw new DeviceOperationRejection('RAIN_PROTECTION_ACTIVE', 'Automatic rain protection prevents opening the roof');
             }
             const operationInstance = product.capability_instances.find(
                 (instance) => instance.instance_id === operation?.instance_id,
@@ -1122,9 +1126,28 @@ export class DeviceRuntime {
                 && operationInstance?.capability_id === 'door_lock'
                 && (operation.operation_name === 'lock' || operation.operation_name === 'unlock')
             ) {
+                if (operation.operation_name === 'unlock' && this.remoteUnlockNeedsPin()) {
+                    // Like the keypad: the attempt counts (and may lock the
+                    // PIN out) even when the door does not open.
+                    const check = checkRemotePin(
+                        this.state,
+                        this.entranceSession,
+                        product,
+                        this.accessPin,
+                        await this.openAccessProof(operation),
+                    );
+                    await this.applyEntranceTransition(check.transition, !check.granted);
+                    if (!check.granted) {
+                        throw new DeviceOperationRejection(
+                            check.reason_code!,
+                            `Remote unlock refused: ${check.reason_code}`,
+                            check.details,
+                        );
+                    }
+                }
                 const entrance = beginRemoteLockOperation(
                     this.state,
-                    this.entranceSession,
+                    this.entranceSession!,
                     product,
                     operation.operation_name,
                 );
@@ -1155,6 +1178,9 @@ export class DeviceRuntime {
                         throw new Error(`Door-lock actuator did not reach '${expectedState}'`);
                     }
                 }
+                if (operation.operation_name === 'unlock' && this.entranceSession?.phase === 'unlocked_wait_open') {
+                    entranceDetails = { relock_after_seconds: ENTRANCE_UNLOCK_WAIT_MS / 1000 };
+                }
             } else {
                 this.state = applyOperationToState(this.state, product, operation);
             }
@@ -1180,7 +1206,7 @@ export class DeviceRuntime {
             }
             if (scheduledMotion) this.scheduleRoofMotion(scheduledMotion);
             if (sirenPlan) this.scheduleSirenTimer(sirenPlan);
-            const details = cameraOutcome?.details;
+            const details = cameraOutcome?.details ?? entranceDetails;
             this.storeOperationResult(operation.operation_id, { status: 'succeeded', details });
             operationApplied = true;
             getRunMetricsService(this.logger).record(this.simulationRunId, {
@@ -1238,7 +1264,10 @@ export class DeviceRuntime {
                 const reasonCode = error instanceof DeviceOperationRejection
                     ? error.reasonCode
                     : 'DEVICE_OPERATION_REJECTED';
-                const details = { message: message.slice(0, 500) };
+                const details = {
+                    message: message.slice(0, 500),
+                    ...(error instanceof DeviceOperationRejection ? error.details : {}),
+                };
                 this.storeOperationResult(operation.operation_id, {
                     status: 'rejected',
                     reasonCode,
@@ -1297,6 +1326,50 @@ export class DeviceRuntime {
         await this.handleOperation(rawPayload, originMac);
     }
 
+    /** A door of this Product checks the PIN on a remote unlock (its PIN is verified on the device). */
+    private remoteUnlockNeedsPin(): boolean {
+        return this.product.capability_instances.some((instance) => (
+            instance.credentials ?? []
+        ).some((credential) => credential.kind === 'pin' && credential.verification_authority === 'device_firmware'));
+    }
+
+    /**
+     * The PIN in the operation's access proof, opened with this device's
+     * credential key; null when none was sent. A proof made for another
+     * operation, device or action is refused (no replay).
+     */
+    private async openAccessProof(operation: DeviceOperation): Promise<string | null> {
+        const envelope = operation.context.access_proof;
+        if (envelope === undefined || envelope === null) return null;
+        let pin: string | null;
+        try {
+            pin = pinFromAccessProof(openSealedEnvelope(await this.credentialPrivateKey(), envelope), {
+                operation_id: operation.operation_id,
+                device_id: this.mac,
+                instance_id: operation.instance_id,
+                operation_name: operation.operation_name,
+            });
+        } catch {
+            throw new DeviceOperationRejection('DEVICE_PIN_PROOF_INVALID', 'The access proof cannot be opened');
+        }
+        if (pin === null) {
+            throw new DeviceOperationRejection('DEVICE_PIN_PROOF_INVALID', 'The access proof was made for another operation');
+        }
+        return pin;
+    }
+
+    /** The factory credential key of this virtual device (kept encrypted in the registry). */
+    private async credentialPrivateKey(): Promise<string> {
+        const registry = await getMongoDb().collection<SimulatedDeviceRecord>('simulated_devices')
+            .findOne({ mac: this.mac });
+        if (!registry?.credential_private_key) throw new Error('Device credential key is unavailable');
+        return decrypt(
+            registry.credential_private_key.iv,
+            registry.credential_private_key.encrypted,
+            registry.credential_private_key.authTag,
+        );
+    }
+
     private async handleCredential(
         message: Record<string, unknown>,
         originMac: string,
@@ -1345,44 +1418,7 @@ export class DeviceRuntime {
                 throw new Error('Direct credential origin does not match device');
             }
             routeValidated = true;
-            const envelope = message.encrypted_envelope as Record<string, unknown>;
-            if (
-                !envelope
-                || envelope.algorithm !== 'RSA-OAEP-256+A256GCM'
-                || typeof envelope.encrypted_key_base64 !== 'string'
-                || typeof envelope.iv_base64 !== 'string'
-                || typeof envelope.ciphertext_base64 !== 'string'
-                || typeof envelope.auth_tag_base64 !== 'string'
-            ) {
-                throw new Error('Credential envelope is invalid');
-            }
-            const registry = await getMongoDb().collection<SimulatedDeviceRecord>('simulated_devices')
-                .findOne({ mac: this.mac });
-            if (!registry?.credential_private_key) throw new Error('Device credential key is unavailable');
-            const privateKey = decrypt(
-                registry.credential_private_key.iv,
-                registry.credential_private_key.encrypted,
-                registry.credential_private_key.authTag,
-            );
-            const envelopeKey = crypto.privateDecrypt(
-                {
-                    key: privateKey,
-                    padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
-                    oaepHash: 'sha256',
-                },
-                Buffer.from(envelope.encrypted_key_base64, 'base64'),
-            );
-            const envelopeDecipher = crypto.createDecipheriv(
-                'aes-256-gcm',
-                envelopeKey,
-                Buffer.from(envelope.iv_base64, 'base64'),
-            );
-            envelopeDecipher.setAuthTag(Buffer.from(envelope.auth_tag_base64, 'base64'));
-            const decryptedPayload = Buffer.concat([
-                envelopeDecipher.update(Buffer.from(envelope.ciphertext_base64, 'base64')),
-                envelopeDecipher.final(),
-            ]).toString('utf8');
-            const material = JSON.parse(decryptedPayload) as Record<string, unknown>;
+            const material = openSealedEnvelope(await this.credentialPrivateKey(), message.encrypted_envelope);
             if (
                 material.job_id !== jobId
                 || material.instance_id !== instanceId

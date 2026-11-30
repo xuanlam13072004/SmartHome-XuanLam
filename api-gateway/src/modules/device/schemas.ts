@@ -35,6 +35,8 @@ export const operationSchema = z.object({
         input: z.record(z.unknown()).optional(),
         idempotency_key: z.string().min(1).max(128).optional(),
         expected_state_version: z.number().int().nonnegative().optional(),
+        // The door PIN for an operation that needs it (devicePin.ts); never stored.
+        device_pin: z.string().regex(/^\d{1,12}$/).optional(),
     }),
 });
 

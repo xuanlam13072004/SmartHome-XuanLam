@@ -27,7 +27,11 @@ Each virtual device also has an RSA key pair (virtual devices share a pool of
 eight): the public key goes to the system with the factory record, the private
 key stays encrypted in the simulator registry. Credential envelopes are
 decrypted only inside that virtual device; the registry stores only a verifier
-digest, never plaintext PIN material.
+digest, never plaintext PIN material. A remote unlock carries the door PIN
+sealed the same way for that one operation (`context.access_proof`); the
+virtual door checks it like a PIN typed on its keypad (shared attempts and
+30-second lockout, the same events and reason codes as the firmware,
+`docs/architecture/door-pin.md`).
 
 ## Starting it
 

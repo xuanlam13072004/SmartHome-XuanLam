@@ -140,14 +140,14 @@ test.describe('automations', { skip: skipWithoutMongo }, () => {
         await invalid({ ...doorOpened(door.mac, { name: 'G' }), notify_message: null }, 'VALIDATION_ERROR');
 
         // Nobody can type the password for an automatic run.
-        const unlock = await lockScene(owner, door.mac, 'Mở cửa', 'unlock');
-        await invalid(doorOpened(door.mac, { name: 'H', scene_id: unlock.id }), 'SCENE_PROTECTED_STEPS');
+        const cover = await createOwnedDevice(db.pool, owner.id, { name: 'Mái che', productId: 'prod_roof_controller', catalogRevision: 2 });
+        const modeStep = { mac: cover.mac, instance_id: 'roof_automation', operation: 'set_control_mode', input: { mode: 'automatic' } };
+        const guarded = (await call(owner, 'POST', '/scenes', { name: 'Mái tự động', steps: [modeStep] })).json().scene;
+        await invalid(doorOpened(door.mac, { name: 'H', scene_id: guarded.id }), 'SCENE_PROTECTED_STEPS');
         const lock = await lockScene(owner, door.mac);
         const withScene = await call(owner, 'PUT', `/automations/${automation.id}`, doorOpened(door.mac, { scene_id: lock.id }));
         assert.equal(withScene.json().automation.scene.name, 'Khóa cửa');
-        const protect = await call(owner, 'PATCH', `/scenes/${lock.id}`, {
-            steps: [{ mac: door.mac, instance_id: 'main_lock', operation: 'unlock' }],
-        });
+        const protect = await call(owner, 'PATCH', `/scenes/${lock.id}`, { steps: [modeStep] });
         assert.equal(protect.json().error?.code, 'SCENE_USED_BY_AUTOMATION');
 
         // Time trigger: next occurrence from PostgreSQL; off clears it.

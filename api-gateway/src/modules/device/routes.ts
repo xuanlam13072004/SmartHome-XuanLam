@@ -33,6 +33,7 @@ import {
 } from './service';
 import { hasRecentReauthentication } from '../auth/reauth';
 import { getDeviceStats } from './stats';
+import { withDevicePinHints } from './devicePin';
 
 /**
  * Device routes
@@ -95,6 +96,7 @@ const deviceRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
                 idempotency_key: body.idempotency_key,
                 expected_state_version: body.expected_state_version,
                 reauthenticated,
+                device_pin: body.device_pin,
             },
             (request.user as any).userId
         );
@@ -269,8 +271,9 @@ const deviceRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         return { success: true, device };
     });
 
+    // Operations that need the door PIN carry `device_pin` (devicePin.ts).
     app.get('/products', async () => {
-        const products = app.catalog.getAllProducts();
+        const products = app.catalog.getAllProducts().map(product => withDevicePinHints(product as any));
         return { success: true, catalog_revision: app.catalog.catalogVersion, products };
     });
 
@@ -281,7 +284,7 @@ const deviceRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
             reply.status(404);
             return { success: false, error: 'Product not found' };
         }
-        return { success: true, product };
+        return { success: true, product: withDevicePinHints(product as any) };
     });
 };
 

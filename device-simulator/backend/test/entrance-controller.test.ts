@@ -10,6 +10,7 @@ import {
     assertVirtualDoorPositionAllowed,
     beginRemoteLockOperation,
     canOpenEntranceDoor,
+    checkRemotePin,
     handleEntranceKey,
     handleEntranceTimer,
     initializeEntranceController,
@@ -405,4 +406,81 @@ test('remote unlock remains attributed to remote through servo completion', () =
         'servo_unlock',
     );
     assert.equal(unlocked.events[0]?.data.source, 'remote');
+});
+
+const NOW = new Date('2026-08-14T00:00:00.000Z');
+const remote = (current: EntranceTransition, candidate: string | null, now = NOW, pin: string | undefined = ACCESS_PIN) =>
+    checkRemotePin(current.state, current.session, product, pin, candidate, now);
+
+test('a remote unlock opens only with the door PIN, checked like the keypad', () => {
+    const initialized = boot();
+    assert.equal(remote(initialized, null).reason_code, 'DEVICE_PIN_REQUIRED');
+    assert.equal(
+        checkRemotePin(initialized.state, initialized.session, product, undefined, ACCESS_PIN, NOW).reason_code,
+        'DEVICE_PIN_NOT_SET',
+    );
+
+    const granted = remote(initialized, ACCESS_PIN);
+    assert.equal(granted.granted, true);
+    assert.deepEqual(granted.transition.events.map((event) => [event.event_name, event.data]), [
+        ['pin_access_granted', { credential_id: 'primary' }],
+    ]);
+    assert.equal(granted.transition.cancel_timer, false);
+    const unlocking = beginRemoteLockOperation(granted.transition.state, granted.transition.session, product, 'unlock');
+    assert.equal(unlocking.state.instances.main_lock.reported.lock_state, 'unlocking');
+    assert.equal(unlocking.events[0]?.data.source, 'remote');
+});
+
+test('wrong remote PINs share the keypad counter and lock both out for 30 seconds', () => {
+    const initialized = boot();
+    // One wrong try on the keypad, two from the app: the third wrong try locks out.
+    let current = enterPin(initialized, '999999').transition;
+    assert.equal(current.session.attempts_remaining, 2);
+    assert.equal(current.session.phase, 'pin_entry', 'the keypad waits for the PIN again');
+
+    const second = remote(current, '111111');
+    assert.equal(second.granted, false);
+    assert.equal(second.reason_code, 'DEVICE_PIN_INVALID');
+    assert.deepEqual(second.details, { attempts_remaining: 1 });
+    assert.deepEqual(second.transition.events.map((event) => event.event_name), ['pin_access_denied']);
+    current = second.transition;
+
+    const third = remote(current, '222222');
+    assert.deepEqual(third.details, { attempts_remaining: 0, lockout_seconds: 30 });
+    assert.deepEqual(third.transition.events.map((event) => event.event_name), ['pin_access_denied', 'pin_locked_out']);
+    assert.equal(third.transition.session.phase, 'pin_locked_out');
+    assert.deepEqual(third.transition.timer, { kind: 'pin_lockout', delay_ms: 30_000 });
+    assert.equal(third.transition.state.instances.lcd.reported.displayed_lines[0], 'BAN PHIM TAM KHOA');
+    assert.equal(JSON.stringify(third.transition.events).includes('222222'), false);
+    current = third.transition;
+
+    // Locked out: even the right PIN waits, from the app and on the keypad.
+    const held = remote(current, ACCESS_PIN, new Date(NOW.getTime() + 10_000));
+    assert.equal(held.reason_code, 'DEVICE_PIN_LOCKED_OUT');
+    assert.deepEqual(held.details, { lockout_seconds: 20 });
+    assert.deepEqual(held.transition.events, []);
+    assert.throws(() => press(current.state, current.session, 'A', new Date(NOW.getTime() + 10_000)), /temporarily locked/);
+
+    const later = remote(current, ACCESS_PIN, new Date(NOW.getTime() + 31_000));
+    assert.equal(later.granted, true);
+    assert.equal(later.transition.session.attempts_remaining, 3);
+    assert.equal(later.transition.session.phase, 'idle');
+    assert.equal(later.transition.state.instances.lcd.reported.displayed_lines[0], 'Xin chao!');
+});
+
+test('a remote lockout while the door is unlocked keeps the door timers running', () => {
+    const unlocked = handleEntranceTimer(
+        enterPin(boot()).transition.state,
+        enterPin(boot()).transition.session,
+        product,
+        'servo_unlock',
+    );
+    assert.equal(unlocked.session.phase, 'unlocked_wait_open');
+    let current: EntranceTransition = unlocked;
+    for (const candidate of ['111111', '222222', '333333']) current = remote(current, candidate).transition;
+    assert.equal(current.session.phase, 'unlocked_wait_open', 'the door keeps its 30-second relock');
+    assert.equal(current.cancel_timer, false);
+    assert.equal(current.timer, undefined);
+    assert.ok(current.session.lockout_until);
+    assert.equal(remote(current, ACCESS_PIN, new Date(NOW.getTime() + 5_000)).reason_code, 'DEVICE_PIN_LOCKED_OUT');
 });

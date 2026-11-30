@@ -9,7 +9,7 @@ function randomMac(): string {
 export async function createOwnedDevice(
     pool: Pool,
     ownerId: string,
-    options: { name?: string; productId?: string; catalogRevision?: number } = {},
+    options: { name?: string; productId?: string; catalogRevision?: number; publicKeyPem?: string } = {},
 ): Promise<{ id: string; mac: string; name: string }> {
     const mac = randomMac();
     const name = options.name ?? `Thiết bị ${mac.slice(-5)}`;
@@ -20,8 +20,8 @@ export async function createOwnedDevice(
         await client.query(
             `INSERT INTO factory_devices
                 (mac, secret_key_hash, credential_public_key_pem, product_id, firmware_family, is_claimed, claimed_at)
-             VALUES ($1, 'hash', 'pem', $2, 'test_family', true, NOW())`,
-            [mac, productId],
+             VALUES ($1, 'hash', $3, $2, 'test_family', true, NOW())`,
+            [mac, productId, options.publicKeyPem ?? 'pem'],
         );
         const device = await client.query(
             `INSERT INTO device_metadata (owner_id, mac, name, product_id, catalog_revision)

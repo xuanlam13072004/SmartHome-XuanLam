@@ -49,7 +49,8 @@ app ── WAV ─▶ POST /assistant/voice ─▶ voice-service /v1/listen/{acc
      commands? ── voice: owner's verified voice required (else refused, counts towards the lock)
                     │
      run: createDeviceOperation / startRun (normal paths, permissions, idempotency)
-     confirm-type operations and protected scenes → pending → POST /assistant/confirm
+     confirm-type operations, protected scenes and the door PIN → pending → POST /assistant/confirm
+     (waits for the device's answer)
                     │
      reply written by the server for commands and plan offers; Gemini's own text for chat
 ```
@@ -82,13 +83,21 @@ Layers, each sufficient to stop a different failure:
 4. **Normal device path**: permissions, input validation and idempotency of
    `createDeviceOperation`; operations the app confirms (`confirmation:
    confirm`) wait for a tap, `reauthenticate` and scenes with protected steps
-   wait for the password (`X-Reauth-Token`), exactly as in the app.
+   wait for the password (`X-Reauth-Token`), exactly as in the app. Opening
+   the door waits for the **door PIN** (`confirmation: device_pin`,
+   `pin_length`), checked by the door itself (docs/architecture/door-pin.md);
+   the model never asks for the PIN in the chat.
 5. **Voice**: a spoken command runs only when voice-service verified the
    owner's live voice; otherwise it is refused and counts towards the 15-minute
    lock (`modules/voice/lockout.ts`).
 
 The reply of a turn that runs commands is written by the server ("Đã gửi
-lệnh …", "… cần bạn xác nhận"), so the model can never claim something ran.
+lệnh …", "… cần bạn xác nhận", "… cần nhập mã PIN của cửa"), so the model can
+never claim something ran. A command confirmed in the chat waits for the
+device's answer (`ASSISTANT_CONFIRM_WAIT_MS`, 15 s) and the reply says what the
+device did: "Đã mở khóa (Cửa chính). Cửa sẽ tự khóa lại sau 30 giây nếu không
+mở cửa.", a refusal with its reason, or "chưa phản hồi" when no answer came. A
+wrong PIN with tries left keeps the command waiting under a new `pending_id`.
 
 ## Scenes and automations in the chat
 
@@ -107,9 +116,11 @@ lệnh …", "… cần bạn xác nhận"), so the model can never claim someth
   the state (boolean, enum key, number in range with gt/lt) and the
   operation (like commands); ≤ 3 conditions, ≤ `MAX_SCENE_STEPS` steps,
   delays 0–3600 s; an automation needs steps or a notification. Operations
-  that need a confirmation or the password (unlocking) are refused in an
-  automation (`protected_step`, the reply says why) but allowed in a scene run
-  by hand. One-time timers are not supported: the prompt asks back instead.
+  that need a confirmation or the password (muting the siren, changing a
+  mode) are refused in an automation (`protected_step`, the reply says why) but
+  allowed in a scene run by hand. Opening the door is never a step, not even by
+  hand (`pin_step`: the PIN is typed each time). One-time timers are not
+  supported: the prompt asks back instead.
 - Once the account has a home location, the automation data also lists
   "Thời tiết ở <nơi>" with the seven weather conditions as watches usable only
   in `conditions` (never as the trigger); a saved draft stores them as
@@ -248,14 +259,15 @@ for debugging and the report; no audio.
 |---|---|---|
 | `POST /assistant/message` | `{text}` ≤ 500 chars | typed: acts like a tap, no voice check |
 | `POST /assistant/voice` | multipart `audio` (WAV ≤ 1 MB) | adds `transcript`, `voice_verified` |
-| `POST /assistant/confirm` | `{pending_id}` (+ `X-Reauth-Token`) | runs a pending command once |
+| `POST /assistant/confirm` | `{pending_id, device_pin?}` (+ `X-Reauth-Token`) | runs a pending command once and waits for the device (≤ 15 s); a wrong PIN with tries left returns it pending again |
 | `POST /assistant/drafts/:id/save` | `{timezone}` | creates a drafted scene/automation once |
 | `DELETE /assistant/conversation` | — | forgets the memory |
 | `GET /assistant/usage` | — | plan, used/remaining, `resets_at`, all plans |
 
 Turn response: `reply`, `outcome` (`chat` · `action` · `clarify` · `confirm` ·
-`refused` · `error`), `charts[]` (`mac`, `device`, `range` 24h · 7d · 30d; history answers), `actions[]` (`label`, `target`, `status` sent · pending ·
-failed · refused, `pending_id`, `confirmation`), `clarification` (`question`,
+`refused` · `error`), `charts[]` (`mac`, `device`, `range` 24h · 7d · 30d; history answers), `actions[]` (`label`, `target`, `status` sent · done ·
+pending · failed · refused, `reason`, `note`, `pending_id`, `confirmation`
+confirm · reauthenticate · device_pin, `pin_length`), `clarification` (`question`,
 `options`), `offer` (`plan {code, name}`, `months` 1 · 12 · null, `prices[]`)
 or null, `draft` (see above) or null, `usage`.
 
@@ -319,7 +331,8 @@ free-tier request limits; `--only 1,5` reruns some.
 The **Trợ lý** button in the middle of the tab bar (raised on a Mount Fuji
 shaped rise, `core/navigation/widgets/neu_bottom_bar.dart`) opens it full
 screen: a chat to type in, mic button (tap to talk, tap to send, 10 s max,
-checked on the phone first), confirm/password buttons on pending commands,
+checked on the phone first), confirm/password/PIN buttons on pending commands
+(the PIN pad asks again after a wrong PIN with the tries left),
 choices as chips, allowance bar. Replies are
 read aloud (`flutter_tts`, vi-VN) only when the user asks: the speaker on an
 assistant message reads that one (tap again to stop), the switch in the app

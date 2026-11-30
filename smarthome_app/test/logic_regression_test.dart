@@ -12,11 +12,16 @@ import 'package:smarthome_app/domain/models/device_model.dart';
 import 'package:smarthome_app/domain/models/product_model.dart';
 import 'package:smarthome_app/domain/models/ws_events.dart';
 import 'package:smarthome_app/features/dashboard/models/capability_model.dart';
+import 'package:smarthome_app/features/dashboard/models/operation_outcome.dart';
 import 'package:smarthome_app/features/dashboard/repositories/device_repository.dart';
 
 class _RecordingRemoteDataSource implements IDeviceRemoteDataSource {
   Map<String, dynamic>? lastOperation;
   String? lastReauthToken;
+  String? lastDevicePin;
+
+  /// Answers of GET /devices/:mac/operations/:id, one per poll.
+  final List<Map<String, dynamic>> operationAnswers = [];
 
   @override
   Future<Map<String, dynamic>> createOperation(
@@ -27,6 +32,7 @@ class _RecordingRemoteDataSource implements IDeviceRemoteDataSource {
     int? expectedStateVersion,
     String? idempotencyKey,
     String? reauthToken,
+    String? devicePin,
   }) async {
     lastOperation = {
       'mac': mac,
@@ -37,8 +43,13 @@ class _RecordingRemoteDataSource implements IDeviceRemoteDataSource {
       'idempotency_key': idempotencyKey,
     };
     lastReauthToken = reauthToken;
-    return {'success': true};
+    lastDevicePin = devicePin;
+    return {'success': true, 'operation_id': 'op-1', 'status': 'queued'};
   }
+
+  @override
+  Future<Map<String, dynamic>> getOperation(String mac, String operationId) async =>
+      operationAnswers.isEmpty ? {'status': 'queued'} : operationAnswers.removeAt(0);
 
   @override
   Future<Map<String, dynamic>> createResourceSession(
@@ -531,6 +542,111 @@ void main() {
       expect(remote.lastOperation?['input'], {'incident_id': 'incident-42'});
       expect(remote.lastOperation?['expected_state_version'], 12);
       expect(remote.lastReauthToken, 'reauth-token');
+    });
+
+    test('a door PIN goes with the operation and the device answer is read back', () async {
+      final remote = _RecordingRemoteDataSource();
+      final repository = ApiDeviceRepository(remote);
+      const capability = CapabilityModel(
+        id: 'lock_state',
+        type: 'enum',
+        name: 'Khóa cửa',
+        instance: 'main_lock',
+        operations: [
+          CapabilityOperationDescriptor(operationName: 'unlock', confirmation: 'confirm', devicePinLength: 6),
+        ],
+      );
+      expect(capability.operations.single.needsDevicePin, isTrue);
+
+      final operationId = await repository.updateCapability(
+        'AA:BB:CC:DD:EE:FF',
+        capability,
+        'unlocking',
+        devicePin: '135790',
+      );
+      expect(operationId, 'op-1');
+      expect(remote.lastDevicePin, '135790');
+      expect(remote.lastOperation?['input'], <String, dynamic>{});
+
+      remote.operationAnswers.addAll([
+        {'status': 'dispatched'},
+        {
+          'status': 'rejected',
+          'reason_code': 'DEVICE_PIN_INVALID',
+          'result': {'attempts_remaining': 2},
+        },
+      ]);
+      final wrong = await repository.waitForOperation('AA:BB:CC:DD:EE:FF', 'op-1');
+      expect(wrong?.succeeded, isFalse);
+      expect(wrong?.attemptsRemaining, 2);
+      expect(wrong?.failureMessage, 'Sai mã PIN, còn 2 lần thử');
+
+      remote.operationAnswers.add({
+        'status': 'succeeded',
+        'result': {'relock_after_seconds': 30},
+      });
+      final opened = await repository.waitForOperation('AA:BB:CC:DD:EE:FF', 'op-1');
+      expect(opened?.succeeded, isTrue);
+      expect(opened?.relockAfterSeconds, 30);
+
+      final silent = await repository.waitForOperation(
+        'AA:BB:CC:DD:EE:FF',
+        'op-1',
+        timeout: const Duration(milliseconds: 500),
+      );
+      expect(silent, isNull, reason: 'no answer in time is not a failure');
+    });
+
+    test('the state shown before the device answers comes from the catalog effects', () {
+      const mute = CapabilityOperationDescriptor(
+        operationName: 'mute_siren',
+        inputNames: ['duration_seconds'],
+        effects: [
+          {'type': 'expect_reported', 'property': 'audible_state', 'value': 'muted'},
+        ],
+      );
+      const testSiren = CapabilityOperationDescriptor(
+        operationName: 'test_siren',
+        inputNames: ['duration_seconds'],
+        effects: [
+          {'type': 'create_event', 'property': 'events.siren_tested'},
+        ],
+      );
+      const mode = CapabilityOperationDescriptor(
+        operationName: 'set_control_mode',
+        inputNames: ['mode'],
+        effects: [
+          {'type': 'expect_reported', 'property': 'control_mode', 'value_from': 'input.mode'},
+        ],
+      );
+      // A duration is not the new state: muting shows "muted", never "60".
+      expect(mute.expectedValue('audible_state', 60), 'muted');
+      expect(testSiren.expectedValue('audible_state', 5), isNull);
+      expect(mode.expectedValue('control_mode', 'automatic'), 'automatic');
+      expect(mode.expectedValue('movement', 'automatic'), isNull);
+    });
+
+    test('the products the Gateway marks need the door PIN', () {
+      final operation = CapabilityOperation.fromJson({
+        'id': 'unlock',
+        'confirmation': 'confirm',
+        'device_pin': {'instance_id': 'pin_auth', 'credential': 'pin', 'length': 6},
+      });
+      expect(operation.devicePinLength, 6);
+      expect(CapabilityOperation.fromJson({'id': 'lock', 'confirmation': 'none'}).devicePinLength, isNull);
+    });
+
+    test('a locked-out PIN says how long to wait', () {
+      const outcome = DeviceOperationOutcome(
+        status: 'rejected',
+        reasonCode: 'DEVICE_PIN_INVALID',
+        result: {'attempts_remaining': 0, 'lockout_seconds': 30},
+      );
+      expect(outcome.failureMessage, 'Sai mã PIN. Bàn phím và mở từ xa tạm khóa 30 giây.');
+      expect(
+        const DeviceOperationOutcome(status: 'rejected', reasonCode: 'UNSAFE_DOOR_POSITION').failureMessage,
+        startsWith('Cửa chưa đóng hẳn'),
+      );
     });
   });
 

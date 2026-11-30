@@ -45,7 +45,7 @@ export interface AutomationDraft {
     notify_message: string | null;
 }
 
-export type DraftProblem = 'unknown_id' | 'bad_value' | 'missing_value' | 'too_many' | 'protected_step';
+export type DraftProblem = 'unknown_id' | 'bad_value' | 'missing_value' | 'too_many' | 'protected_step' | 'pin_step';
 
 export const MAX_CONDITIONS = 3;
 const MAX_DELAY_SECONDS = 3600;
@@ -149,6 +149,9 @@ export function checkDraft(args: Record<string, any>, context: HomeContext):
         if (!Number.isInteger(delay) || delay < 0 || delay > MAX_DELAY_SECONDS) return fail('bad_value');
         steps.push({ action, input, delay_seconds: steps.length === 0 ? 0 : delay });
     }
+    // The door PIN is typed each time, so opening the door is never a step.
+    const pinned = steps.find(step => step.action.confirmation === 'device_pin');
+    if (pinned) return fail('pin_step', pinned.action.label);
 
     const notify = clip(String(args.notify_message ?? ''), 160) || null;
     if (trigger) {
@@ -232,6 +235,10 @@ export function draftReply(view: DraftView): string {
 
 /** Why a draft could not be made, in words (null: say nothing special). */
 export function draftProblemReply(reason: string, detail?: string): string | null {
+    if (reason === 'pin_step') {
+        return `"${detail ?? 'Thao tác này'}" cần nhập mã PIN của cửa mỗi lần, nên không đặt vào kịch bản hay tự động hóa được. `
+            + 'Khi cần, bạn cứ nhắn mình mở cửa rồi nhập mã PIN.';
+    }
     if (reason === 'protected_step') {
         return `"${detail ?? 'Thao tác này'}" cần bạn xác nhận hoặc nhập mật khẩu mỗi lần, nên không thể chạy tự động. `
             + 'Mình có thể tạo một kịch bản để bạn chạy bằng tay.';

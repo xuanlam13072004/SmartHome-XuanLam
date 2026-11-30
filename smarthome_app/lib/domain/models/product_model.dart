@@ -197,6 +197,7 @@ class CapabilityOperation {
     required this.confirmation,
     required this.presentation,
     this.ackReference,
+    this.devicePinLength,
   });
 
   final String id;
@@ -207,6 +208,10 @@ class CapabilityOperation {
   final String confirmation;
   final Map<String, dynamic> presentation;
   final String? ackReference;
+
+  /// Digits of the door PIN this operation needs (opening a door from the
+  /// app): the Gateway marks it, the door checks the PIN. Null: no PIN.
+  final int? devicePinLength;
 
   factory CapabilityOperation.fromJson(Map<String, dynamic> json) {
     final ack = _map(json['ack_policy']);
@@ -222,6 +227,7 @@ class CapabilityOperation {
       confirmation: json['confirmation']?.toString() ?? 'none',
       presentation: _map(json['presentation']),
       ackReference: ack['reference']?.toString(),
+      devicePinLength: _int(_map(json['device_pin'])['length']),
     );
   }
 }

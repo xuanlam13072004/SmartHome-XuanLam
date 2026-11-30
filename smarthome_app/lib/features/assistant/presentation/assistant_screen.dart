@@ -12,7 +12,7 @@ import '../../../core/theme/theme_mode_controller.dart' show localPreferencesPro
 import '../../../core/utils/app_error_mapper.dart';
 import '../../../core/utils/time_format.dart';
 import '../../auth/providers/auth_provider.dart';
-import '../../dashboard/presentation/capability_actions.dart' show requestAccountPassword;
+import '../../dashboard/presentation/capability_actions.dart' show requestAccountPassword, requestDevicePin;
 import '../../payments/providers/payments_providers.dart';
 import '../../voice/audio/voice_audio.dart';
 import '../../voice/audio/voice_recorder.dart';
@@ -237,6 +237,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   }
 
   Future<void> _confirm(ChatEntry entry, AssistantAction action) async {
+    if (action.needsPin) {
+      await _confirmWithPin(entry, action);
+      return;
+    }
     String? token;
     if (action.needsPassword) {
       final password = await requestAccountPassword(
@@ -252,6 +256,23 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       }
     }
     await _chat.confirmAction(entry, action, reauthToken: token);
+  }
+
+  /// Opening a door: the PIN goes to the door, which checks it. A wrong PIN
+  /// with tries left asks again, saying how many are left.
+  Future<void> _confirmWithPin(ChatEntry entry, AssistantAction action) async {
+    var current = action;
+    String? notice;
+    for (;;) {
+      if (!mounted) return;
+      final pin = await requestDevicePin(context, length: current.pinLength ?? 6, notice: notice);
+      if (pin == null) return;
+      final next = await _chat.confirmAction(entry, current, devicePin: pin);
+      // Done, failed, or waiting for something other than the PIN: the chat says so.
+      if (next == null || !next.pending || !next.needsPin) return;
+      notice = next.reason == null ? null : 'Chưa mở được: ${next.reason}.';
+      current = next;
+    }
   }
 
   Future<void> _reset() async {

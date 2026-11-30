@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-11-29 (mục đầu: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; tiếp theo: thanh toán không còn chế độ thử, "Tôi đã chuyển khoản", trợ lý chỉ đọc to khi được bảo, Simulator nối thẳng qua mạng `smarthome-public`; tiếp theo: broker EMQX, API xưởng, Simulator đứng ngoài hệ thống). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-11-30 (mục đầu: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -13,6 +13,61 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 5. Khi test simulator, dùng DB/test data được giới hạn rõ ràng; không để lại user, device, file video hoặc dữ liệu rác trong hệ thống người dùng.
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
+
+## Thay đổi ngày 2026-11-30: mở cửa cần mã PIN, thẻ thiết bị chờ thiết bị trả lời
+
+Người dùng: mở cửa bằng trợ lý "lỗi và không hoạt động", thoát ra không thấy
+cửa mở, nhấn mở thì "đỏ cả màn hình"; muốn **mở cửa bằng trợ lý phải nhập mã
+PIN** thay vì xác nhận suông; kiểm tra và sửa các thẻ thiết bị. Hợp đồng chi
+tiết: `docs/architecture/door-pin.md`.
+
+- **Mở cửa từ xa (thẻ cửa, Điều khiển nhanh, trợ lý) cần mã PIN của cửa**, do
+  **chính cửa kiểm tra** (catalog: credential `pin` do firmware xác minh,
+  write-only), Gateway không giữ bản nào (kể cả hash). Gateway
+  (`device/devicePin.ts`) niêm phong PIN cho đúng thiết bị và đúng lệnh vào
+  `context.access_proof` (envelope như credential job; tên khóa không có
+  "pin" vì DB chặn payload outbox có khóa như bí mật). Cửa dùng chung 3 lần
+  thử và 30 giây tạm khóa với bàn phím; ACK trả `DEVICE_PIN_INVALID`
+  (`attempts_remaining`), `DEVICE_PIN_LOCKED_OUT`, `DEVICE_PIN_NOT_SET`…, mở
+  được kèm `relock_after_seconds: 30`. Catalog không đổi (revision 6);
+  `GET /products` gắn thêm `device_pin` cho thao tác cần PIN. Kịch bản và tự
+  động hóa không chứa mở khóa cửa nữa (`SCENE_ACTION_NEEDS_PIN`; trợ lý
+  `pin_step`); khóa cửa vẫn được.
+- **Trợ lý**: lệnh mở cửa chờ với `confirmation: device_pin`;
+  `POST /assistant/confirm {pending_id, device_pin}` **chờ cửa trả lời** (tối
+  đa `ASSISTANT_CONFIRM_WAIT_MS` 15 s) rồi mới nói "Đã mở khóa (Cửa chính).
+  Cửa sẽ tự khóa lại sau 30 giây nếu không mở cửa." — trước đây chỉ "Đã gửi
+  lệnh", và cửa tự khóa lại sau 30 s nên thoát ra thấy vẫn khóa. Sai PIN còn
+  lượt thì lệnh chờ lại với `pending_id` mới. Mọi lệnh xác nhận trong chat đều
+  chờ kết quả thiết bị.
+- **Màn hình đỏ**: các hộp thoại nhập (mật khẩu, PIN mới, đổi tên) huỷ
+  `TextEditingController` ngay khi `showDialog` trả về, lúc ô nhập còn đang
+  vẽ hiệu ứng đóng → lỗi khung đỏ. Thay bằng `core/widgets/dialogs/
+  text_prompt_dialog.dart` (hộp thoại tự giữ và tự huỷ controller); dùng cho
+  cả bàn phím PIN.
+- **Thẻ thiết bị (app)**: sau khi gửi lệnh, app **chờ thiết bị trả lời**
+  (`GET /devices/:mac/operations/:id`, tối đa 12 s); thiết bị từ chối thì trả
+  lại trạng thái cũ trên màn hình và báo lý do (trước đây kẹt ở "Đang mở
+  mái…", "Đang khóa…" vì lệnh bị từ chối không làm đổi telemetry). Trạng thái
+  hiện trước lấy từ `effects` của catalog (trước đây tắt còi hiện
+  `audible_state = 60`, tưới hiện `pump_output_state = 300`, xác nhận sự cố
+  hiện id sự cố). Không cho bấm việc thiết bị chắc chắn từ chối: thử còi khi
+  còi đang tắt hoặc đang có nguy hiểm, tưới khi bể sắp hết nước.
+- **Mã lý do cụ thể** ở Simulator, khớp firmware khi có: `UNSAFE_DOOR_POSITION`,
+  `ACTIVE_HAZARD`, `SIREN_MUTED`, `INVALID_DURATION`, `RAIN_PROTECTION_ACTIVE`,
+  `IRRIGATION_CYCLE_ACTIVE`, `PUMP_COOLDOWN`, `LOW_WATER`,
+  `RESERVOIR_SENSOR_FAULT`; app có câu tiếng Việt cho từng mã.
+- **Firmware cửa 2.4.0**: `SecurePinStore::verifyAccessProof`,
+  `EntranceController::requestRemoteUnlock`. Firmware 2.3.0 bỏ qua proof và
+  vẫn mở khi nhận lệnh trần: phải nạp 2.4.0 trước khi dùng với cửa thật.
+- Kiểm tra: Gateway 160/162 (2 test `device-stats` hỏng sẵn từ trước vì
+  FerretDB của môi trường test chưa có `$floor`, MongoDB thật không sao; test
+  mới `door-pin.test.ts`, trợ lý chờ kết quả cửa, sai PIN, khóa tạm); tsc
+  sạch. Simulator 183/183 (mới: kiểm PIN từ xa, envelope). Firmware: state
+  machine 10/10 và kiểm proof chạy native (Unity, mbedtls 2.28, envelope niêm
+  phong như Gateway); `main.cpp` chưa build ở đây. App: **chưa chạy được
+  `flutter analyze`/`flutter test` ở đây** (không có Flutter SDK), cần chạy
+  trên máy người dùng.
 
 ## Thay đổi ngày 2026-11-29 (chiều): Simulator đo như thật, có cơ sở khoa học
 
@@ -287,7 +342,7 @@ Không giả định user đã xuất hiện đồng nghĩa toàn bộ device đ
 
 ### Firmware cửa chính
 
-- PIN 6 chữ số được xác minh tại thiết bị, không gửi PIN thô lên backend.
+- PIN 6 chữ số được xác minh tại thiết bị, không gửi PIN thô lên backend. Mở khóa từ xa (2.4.0) cũng cần PIN: PIN đi kèm lệnh đã được Gateway niêm phong cho đúng thiết bị và đúng lệnh (`docs/architecture/door-pin.md`).
 - PIN đúng mở chốt bằng servo; mở khóa khác với cửa vật lý mở. MPU6050 đo cánh cửa; auto-lock theo điều kiện/thời gian firmware.
 - LCD 4x20, keypad, door state và event theo contract chung. Simulator có workbench tương ứng để kiểm thử.
 - Không làm logic an toàn cửa phụ thuộc camera, app hoặc kết nối Internet.

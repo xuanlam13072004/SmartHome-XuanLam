@@ -83,7 +83,8 @@ class _IrrigationProductDetailState extends State<IrrigationProductDetail> {
         ? _selectedSeconds!
         : options.contains(cycle) ? cycle : options.first;
     final waterTone = context.colorScheme.primary;
-    final noWater = water == 'empty';
+    // The device waters only with water available: low or empty, it refuses.
+    final noWater = water == 'empty' || water == 'low';
 
     String? caption;
     if (!online) {
@@ -93,7 +94,7 @@ class _IrrigationProductDetailState extends State<IrrigationProductDetail> {
     } else if (running) {
       caption = runtime == null ? 'Bơm đang chạy' : 'Đã tưới ${productDurationLabel(runtime)}';
     } else if (noWater) {
-      caption = 'Bể đã cạn nước, bơm sẽ không chạy';
+      caption = water == 'low' ? 'Bể sắp hết nước, bơm sẽ không chạy' : 'Bể đã cạn nước, bơm sẽ không chạy';
     } else {
       caption = 'Tưới trong ${productDurationLabel(selected)}';
     }
@@ -167,7 +168,7 @@ class _IrrigationProductDetailState extends State<IrrigationProductDetail> {
               label: 'Bể nước',
               value: tankLevel is num ? '${tankLevel.round()}%' : _waterLabel(water),
               caption: tankLevel is num ? _waterLabel(water) : null,
-              tone: noWater
+              tone: water == 'empty'
                   ? context.colorScheme.error
                   : water == 'low'
                       ? context.neu.warningColor

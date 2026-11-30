@@ -18,7 +18,11 @@ abstract class IDeviceRemoteDataSource {
     int? expectedStateVersion,
     String? idempotencyKey,
     String? reauthToken,
+    String? devicePin,
   });
+
+  /// One operation of [mac] (status, reason_code, result).
+  Future<Map<String, dynamic>> getOperation(String mac, String operationId);
   Future<DeviceDto> claimDevice(String mac, String secretKey, {String? name});
   Future<Map<String, dynamic>> createResourceSession(
     String mac,
@@ -85,6 +89,7 @@ class DeviceRemoteDataSourceImpl implements IDeviceRemoteDataSource {
     int? expectedStateVersion,
     String? idempotencyKey,
     String? reauthToken,
+    String? devicePin,
   }) async {
     final response = await _dio.post<Map<String, dynamic>>(
       '/devices/${_macPath(mac)}/operations',
@@ -95,12 +100,22 @@ class DeviceRemoteDataSourceImpl implements IDeviceRemoteDataSource {
         if (expectedStateVersion != null)
           'expected_state_version': expectedStateVersion,
         if (idempotencyKey != null) 'idempotency_key': idempotencyKey,
+        // The door PIN: sealed for the door by the Gateway, never stored.
+        if (devicePin != null) 'device_pin': devicePin,
       },
       options: reauthToken == null
           ? null
           : Options(headers: {'x-reauth-token': reauthToken}),
     );
     return response.data ?? const <String, dynamic>{};
+  }
+
+  @override
+  Future<Map<String, dynamic>> getOperation(String mac, String operationId) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/devices/${_macPath(mac)}/operations/${Uri.encodeComponent(operationId)}',
+    );
+    return Map<String, dynamic>.from(response.data?['operation'] as Map? ?? const {});
   }
 
   @override

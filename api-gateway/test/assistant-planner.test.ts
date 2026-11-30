@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { GeminiCall, GeminiRequest, GenerateFn } from '../src/modules/assistant/gemini';
 import { parseGeminiResponse } from '../src/modules/assistant/gemini';
-import { draftReply, draftView } from '../src/modules/assistant/drafts';
+import { draftProblemReply, draftReply, draftView } from '../src/modules/assistant/drafts';
 import { parseValue, planTurn } from '../src/modules/assistant/planner';
 import { asksToBuy, groundQuote } from '../src/modules/assistant/text';
 import { actionId, fixtureContext } from './assistant/fixture';
@@ -23,11 +23,15 @@ test('home context offers only runnable, fixed operations with short ids', async
     assert.ok(!labels.some(label => label.includes('LCD')), 'structured inputs are not offered');
     assert.ok(!labels.some(label => label.includes('Kết thúc sự cố')), 'runtime ids are not offered');
     const unlock = context.actions.find(action => action.device === 'Cửa chính' && action.label === 'Mở khóa')!;
-    assert.equal(unlock.confirmation, 'confirm');
+    assert.equal(unlock.confirmation, 'device_pin', 'opening the door needs the PIN, checked by the door');
+    assert.equal(unlock.pin_length, 6);
+    const lock = context.actions.find(action => action.device === 'Cửa chính' && action.label === 'Khóa cửa')!;
+    assert.equal(lock.confirmation, null);
     assert.deepEqual(context.actions.map(action => action.id), context.actions.map((_, index) => `a${index + 1}`));
     const data = context.data as any;
     const door = data.devices.find((device: any) => device.name === 'Cửa chính');
     assert.equal(door.room, 'Phòng khách');
+    assert.deepEqual(door.actions.find((action: any) => action.do.endsWith('Mở khóa')).needs_pin, true);
     const lockState = Object.entries(door.state).find(([label]) => label.endsWith('Trạng thái khóa cửa'));
     assert.deepEqual(lockState?.[1], 'locked');
     const garden = data.devices.find((device: any) => device.name === 'Tưới vườn');
@@ -224,15 +228,26 @@ test('drafts: time, state and event triggers, steps, and every part checked', as
     assert.equal(told.draft!.notify_message, 'Cửa chính vừa mở');
 
     // By hand, an operation that needs confirmation is fine; by itself it is not.
-    const manual = await draft({ name: 'Về nhà', trigger: 'none', steps: [{ action_id: unlock }, { action_id: closeRoof, delay_seconds: 30 }] },
-        'Tạo kịch bản về nhà: mở khóa cửa chính rồi đóng mái che');
+    const mode = actionId(context, 'Mái che sân sau', 'Đổi chế độ');
+    const manual = await draft({
+        name: 'Về nhà', trigger: 'none', steps: [{ action_id: mode, value: 'automatic' }, { action_id: closeRoof, delay_seconds: 30 }],
+    }, 'Tạo kịch bản về nhà: mái che chế độ tự động rồi đóng mái che');
     const manualView = draftView('d4', manual.draft!);
     assert.equal(manualView.kind, 'scene');
     assert.deepEqual(manualView.steps.map(step => step.delay), [null, 'sau 30 giây']);
-    const guarded = await draft({ name: 'Gas', trigger: 'watch', watch_id: rain.id, operator: 'eq', value: 'true', steps: [{ action_id: unlock }] },
-        'Khi trời mưa thì mở khóa cửa chính');
+    const guarded = await draft({
+        name: 'Mưa', trigger: 'watch', watch_id: rain.id, operator: 'eq', value: 'true', steps: [{ action_id: mode, value: 'manual' }],
+    }, 'Khi trời mưa thì chuyển mái che sang thủ công');
     assert.equal(guarded.draft, null);
-    assert.deepEqual(guarded.dropped, [{ name: 'draft_automation', reason: 'protected_step', detail: 'Mở khóa' }]);
+    assert.deepEqual(guarded.dropped, [{ name: 'draft_automation', reason: 'protected_step', detail: 'Đổi chế độ' }]);
+    // The door PIN is typed each time: opening the door is never a step, not even by hand.
+    for (const trigger of [{ trigger: 'none' }, { trigger: 'event', event_id: doorOpened.id }]) {
+        const pinned = await draft({ name: 'Về nhà', ...trigger, steps: [{ action_id: unlock }, { action_id: closeRoof }] },
+            'Tạo kịch bản về nhà: mở khóa cửa chính rồi đóng mái che');
+        assert.equal(pinned.draft, null);
+        assert.deepEqual(pinned.dropped, [{ name: 'draft_automation', reason: 'pin_step', detail: 'Mở khóa' }]);
+    }
+    assert.match(draftProblemReply('pin_step', 'Mở khóa')!, /cần nhập mã PIN của cửa mỗi lần/);
 
     for (const [args, reason] of [
         [{ trigger: 'time', time: '25:00', steps: [{ action_id: water, value: '600' }] }, 'bad_value'],

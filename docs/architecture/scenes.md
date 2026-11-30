@@ -34,8 +34,13 @@ must be fixed when the scene is saved, so these are excluded:
 The account must be the owner or hold the operation's permission. The app shows
 only what `GET /scenes/actions` returns.
 
+**Never a step: opening the door.** It needs the door PIN, typed each time and
+checked by the door (docs/architecture/door-pin.md): it is left out of
+`GET /scenes/actions`, saving it answers `400 SCENE_ACTION_NEEDS_PIN`, an older
+step shows as unavailable and fails with `DEVICE_PIN_REQUIRED`. Locking is fine.
+
 **Protected steps:** operations whose catalog `confirmation` is not `none`
-(e.g. unlocking the door, muting the siren). A scene containing one needs the
+(e.g. muting the siren, changing the roof mode). A scene containing one needs the
 account password **on every run** (`X-Reauth-Token` from
 `POST /auth/reauthenticate`), so such a scene can be neither scheduled nor
 run by an automation.

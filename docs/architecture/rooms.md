@@ -59,7 +59,8 @@ Writes are rate-limited (60/min, set-up 10/min). Tests:
   unlock, open / close roof, water for the default cycle, silence a sounding
   siren, open the camera), the room's devices and a device chooser.
   Quick controls use the same operation flow as the device page
-  (`capability_actions.dart`), so confirmation and password checks still apply.
+  (`capability_actions.dart`), so confirmation, password and door PIN checks
+  still apply, and a command the device refuses is put back with its reason.
 - **Tổng quan**: room chips filter the device grid.
 - **Thêm thiết bị**: optional room; the device page menu has "Chuyển phòng".
 

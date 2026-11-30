@@ -220,6 +220,91 @@ void test_three_wrong_pins_lock_the_keypad_without_keeping_pin_in_memory() {
     );
 }
 
+namespace {
+
+int countEvents(EntranceController& controller, EntranceEventType type) {
+    int count = 0;
+    EntranceEvent event;
+    while (controller.popEvent(event)) {
+        if (event.type == type) ++count;
+    }
+    return count;
+}
+
+}  // namespace
+
+void test_remote_unlock_needs_the_pin_and_counts_like_the_keypad() {
+    auto controller = bootLocked();
+    countEvents(controller, EntranceEventType::None);
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntranceActionResult::PinVerificationRequired),
+        static_cast<int>(controller.requestRemoteUnlock(RemotePin::Missing, "remote_command", 1'000))
+    );
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntranceLockState::Locked),
+        static_cast<int>(controller.snapshot().lockState)
+    );
+
+    // One wrong PIN on the keypad and two from the app lock both out.
+    enterPin(controller, "999999", 1'100);
+    controller.completePinVerification(false, 1'120);
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntranceActionResult::PinRejected),
+        static_cast<int>(controller.requestRemoteUnlock(RemotePin::Mismatch, "remote_command", 1'200))
+    );
+    TEST_ASSERT_EQUAL_UINT8(1, controller.snapshot().attemptsRemaining);
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntranceActionResult::PinRejected),
+        static_cast<int>(controller.requestRemoteUnlock(RemotePin::Mismatch, "remote_command", 1'300))
+    );
+    TEST_ASSERT_EQUAL_UINT8(0, controller.snapshot().attemptsRemaining);
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntrancePhase::PinLockedOut),
+        static_cast<int>(controller.snapshot().phase)
+    );
+    TEST_ASSERT_EQUAL_STRING("BAN PHIM TAM KHOA", controller.snapshot().lcdLines[0].data());
+    TEST_ASSERT_EQUAL_INT(1, countEvents(controller, EntranceEventType::PinLockedOut));
+
+    // Locked out: the right PIN waits too, from the app and on the keypad.
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntranceActionResult::KeypadLockedOut),
+        static_cast<int>(controller.requestRemoteUnlock(RemotePin::Match, "remote_command", 10'000))
+    );
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntranceActionResult::KeypadLockedOut),
+        static_cast<int>(controller.handleKey('A', 10'000))
+    );
+
+    // After the lockout the right PIN opens and resets the counter.
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntranceActionResult::Applied),
+        static_cast<int>(controller.requestRemoteUnlock(RemotePin::Match, "remote_command", 32'000))
+    );
+    TEST_ASSERT_EQUAL_UINT8(3, controller.snapshot().attemptsRemaining);
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntranceLockState::Unlocking),
+        static_cast<int>(controller.snapshot().lockState)
+    );
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntranceSource::Remote),
+        static_cast<int>(controller.snapshot().actuatorSource)
+    );
+    TEST_ASSERT_EQUAL_INT(1, countEvents(controller, EntranceEventType::PinAccessGranted));
+}
+
+void test_remote_unlock_without_a_configured_pin_is_refused() {
+    EntranceController controller;
+    controller.boot(false, EntranceSensorState::Ready, 0.0F, 0);
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntranceActionResult::PinNotConfigured),
+        static_cast<int>(controller.requestRemoteUnlock(RemotePin::Match, "remote_command", 1'000))
+    );
+    TEST_ASSERT_EQUAL_INT(
+        static_cast<int>(EntranceLockState::Locked),
+        static_cast<int>(controller.snapshot().lockState)
+    );
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_boot_is_locked_and_shows_the_four_line_idle_contract);
@@ -230,5 +315,7 @@ int main(int, char**) {
     RUN_TEST(test_sensor_fault_during_unlock_keeps_lock_open_without_auto_relock);
     RUN_TEST(test_lock_is_rejected_when_door_is_open_or_sensor_is_faulted);
     RUN_TEST(test_three_wrong_pins_lock_the_keypad_without_keeping_pin_in_memory);
+    RUN_TEST(test_remote_unlock_needs_the_pin_and_counts_like_the_keypad);
+    RUN_TEST(test_remote_unlock_without_a_configured_pin_is_refused);
     return UNITY_END();
 }

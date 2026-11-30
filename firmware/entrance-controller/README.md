@@ -23,6 +23,20 @@ MQTT. Backend không có nhánh xử lý riêng cho thiết bị ảo.
 - Ba lần nhập sai khóa bàn phím trong 30 giây. Không có phím bấm hay PIN thô
   nào được gửi lên MQTT.
 
+## Mở khóa từ xa cần mã PIN (2.4.0)
+
+Lệnh `main_lock.unlock` từ ứng dụng hoặc trợ lý mang mã PIN người dùng vừa
+nhập, đã được Gateway niêm phong cho đúng thiết bị và đúng lệnh này
+(`context.access_proof`, cùng kiểu envelope với credential job; xem
+`docs/architecture/door-pin.md`). Firmware mở bằng private key factory, từ chối
+proof làm cho lệnh/thiết bị khác, rồi so PIN với verifier như khi nhập trên bàn
+phím: **chung 3 lần thử và chung 30 giây tạm khóa** với bàn phím, cùng các sự
+kiện PIN. ACK trả `DEVICE_PIN_INVALID` (kèm `attempts_remaining`),
+`DEVICE_PIN_LOCKED_OUT` (kèm `lockout_seconds`), `DEVICE_PIN_NOT_SET`,
+`DEVICE_PIN_REQUIRED` hoặc `DEVICE_PIN_PROOF_INVALID`; mở thành công kèm
+`relock_after_seconds: 30`. Firmware 2.3.0 bỏ qua proof và vẫn mở khi nhận lệnh
+trần, nên phải nạp 2.4.0 trước khi dùng với cửa thật.
+
 Bộ khóa cửa không có camera hay nhận diện khuôn mặt. Camera là một Product
 riêng (`prod_security_camera`, xem `docs/architecture/camera-contract.md`).
 

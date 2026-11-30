@@ -36,12 +36,18 @@ class AssistantApi {
     return AssistantReply.fromJson(response.data!);
   }
 
-  /// Runs a command that waited for confirmation ([reauthToken] when it needs the password).
-  Future<({String reply, AssistantAction action})> confirm(String pendingId, {String? reauthToken}) async {
+  /// Runs a command that waited for confirmation ([reauthToken] when it needs
+  /// the password, [devicePin] when it opens a door). The server answers once
+  /// the device has (at most about 15 s).
+  Future<({String reply, AssistantAction action})> confirm(String pendingId,
+      {String? reauthToken, String? devicePin}) async {
     final response = await _dio.post<Map<String, dynamic>>(
       '/assistant/confirm',
-      data: {'pending_id': pendingId},
-      options: Options(headers: {if (reauthToken != null) 'x-reauth-token': reauthToken}),
+      data: {'pending_id': pendingId, if (devicePin != null) 'device_pin': devicePin},
+      options: Options(
+        headers: {if (reauthToken != null) 'x-reauth-token': reauthToken},
+        receiveTimeout: const Duration(seconds: 30),
+      ),
     );
     final data = response.data!;
     return (

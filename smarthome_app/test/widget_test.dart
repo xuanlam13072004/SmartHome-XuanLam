@@ -73,7 +73,12 @@ class _EmptyDeviceRemoteDataSource implements IDeviceRemoteDataSource {
     int? expectedStateVersion,
     String? idempotencyKey,
     String? reauthToken,
+    String? devicePin,
   }) async => {'success': true};
+
+  @override
+  Future<Map<String, dynamic>> getOperation(String mac, String operationId) async =>
+      {'status': 'succeeded'};
 
   @override
   Future<Map<String, dynamic>> createResourceSession(

@@ -233,98 +233,42 @@ class DeviceDetailScreen extends ConsumerWidget {
   Future<String?> _requestNewPin(
     BuildContext context,
     DeviceCredentialDefinition credential,
-  ) async {
-    final controller = TextEditingController();
+  ) {
     final constraints = credential.definition.constraints;
     final minimum = constraints['min_length'] as int? ?? 4;
     final maximum = constraints['max_length'] as int? ?? 12;
-    String? errorText;
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => StatefulBuilder(
-          builder: (context, setState) => AlertDialog(
-            title: const Text('Đặt mã PIN mới'),
-            content: TextField(
-              controller: controller,
-              autofocus: true,
-              obscureText: true,
-              keyboardType: TextInputType.number,
-              maxLength: maximum,
-              decoration: InputDecoration(
-                labelText: 'PIN $minimum–$maximum chữ số',
-                errorText: errorText,
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Hủy'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  final value = controller.text.trim();
-                  if (!RegExp(r'^\d+$').hasMatch(value) ||
-                      value.length < minimum ||
-                      value.length > maximum) {
-                    setState(() => errorText = 'PIN không đúng định dạng');
-                    return;
-                  }
-                  Navigator.pop(dialogContext, value);
-                },
-                child: const Text('Tiếp tục'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
+    return showTextPrompt(
+      context,
+      title: 'Đặt mã PIN mới',
+      label: minimum == maximum ? 'PIN $minimum chữ số' : 'PIN $minimum–$maximum chữ số',
+      confirmLabel: 'Tiếp tục',
+      obscure: true,
+      digitsOnly: true,
+      maxLength: maximum,
+      validate: (value) => value.length < minimum || value.length > maximum
+          ? 'PIN không đúng định dạng'
+          : null,
+    );
   }
 
-  void _showRenameDialog(
-      BuildContext pageContext, WidgetRef ref, DeviceModel device) {
-    final controller = TextEditingController(text: device.name);
-    showDialog<void>(
-      context: pageContext,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Đổi tên thiết bị'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(
-            hintText: 'Nhập tên mới',
-          ),
-          autofocus: true,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Hủy'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final newName = controller.text.trim();
-              if (newName.isNotEmpty && newName != device.name) {
-                Navigator.pop(dialogContext);
-                try {
-                  await ref
-                      .read(devicesProvider.notifier)
-                      .renameDevice(device.mac, newName);
-                } catch (e) {
-                  if (pageContext.mounted) {
-                    ScaffoldMessenger.of(pageContext).showSnackBar(
-                      SnackBar(content: Text('Lỗi: $e')),
-                    );
-                  }
-                }
-              }
-            },
-            child: const Text('Lưu'),
-          ),
-        ],
-      ),
-    ).whenComplete(controller.dispose);
+  Future<void> _showRenameDialog(
+      BuildContext pageContext, WidgetRef ref, DeviceModel device) async {
+    final messenger = ScaffoldMessenger.of(pageContext);
+    final entered = await showTextPrompt(
+      pageContext,
+      title: 'Đổi tên thiết bị',
+      label: 'Tên mới',
+      confirmLabel: 'Lưu',
+      initialValue: device.name,
+      maxLength: 120,
+    );
+    final newName = entered?.trim() ?? '';
+    if (newName.isEmpty || newName == device.name) return;
+    try {
+      await ref.read(devicesProvider.notifier).renameDevice(device.mac, newName);
+    } catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(AppErrorMapper.mapError(error))));
+    }
   }
 
   void _showDeleteDialog(

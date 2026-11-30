@@ -137,8 +137,8 @@ class _ActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (icon, color) = switch (action.status) {
-      'sent' => (LucideIcons.checkCircle2, context.neu.successColor),
-      'pending' => (LucideIcons.hourglass, context.neu.warningColor),
+      'sent' || 'done' => (LucideIcons.checkCircle2, context.neu.successColor),
+      'pending' || 'running' => (LucideIcons.hourglass, context.neu.warningColor),
       'refused' => (LucideIcons.lock, context.colorScheme.error),
       _ => (LucideIcons.xCircle, context.colorScheme.error),
     };
@@ -147,13 +147,20 @@ class _ActionRow extends StatelessWidget {
       padding: const EdgeInsets.only(top: AppSpacing.sm),
       child: Row(
         children: [
-          Icon(icon, size: 16, color: color),
+          if (action.status == 'running')
+            SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: color))
+          else
+            Icon(icon, size: 16, color: color),
           const SizedBox(width: AppSpacing.xs),
           Expanded(child: Text(title, style: context.textTheme.bodySmall)),
           if (action.pending && onConfirm != null)
             TextButton(
               onPressed: () => onConfirm!(action),
-              child: Text(action.needsPassword ? 'Nhập mật khẩu' : 'Xác nhận'),
+              child: Text(action.needsPin
+                  ? 'Nhập mã PIN'
+                  : action.needsPassword
+                      ? 'Nhập mật khẩu'
+                      : 'Xác nhận'),
             ),
         ],
       ),

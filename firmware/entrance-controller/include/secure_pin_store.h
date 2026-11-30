@@ -16,6 +16,18 @@ enum class CredentialApplyResult : std::uint8_t {
     StorageFailed,
 };
 
+/**
+ * The PIN sent with a remote unlock, sealed by the Gateway for this device
+ * and bound to one operation (context.access_proof, docs/architecture/door-pin.md).
+ */
+enum class AccessProofResult : std::uint8_t {
+    Missing,
+    Matches,
+    Mismatch,
+    Invalid,
+    NotConfigured,
+};
+
 class SecurePinStore {
 public:
     bool begin();
@@ -28,6 +40,15 @@ public:
         const char* expectedJobId,
         const char* expectedInstanceId,
         const char* expectedCredentialName
+    );
+
+    /** Opens the proof, checks it was made for this operation and compares the PIN; the PIN is wiped. */
+    AccessProofResult verifyAccessProof(
+        JsonObjectConst proof,
+        const char* expectedOperationId,
+        const char* expectedDeviceId,
+        const char* expectedInstanceId,
+        const char* expectedOperationName
     );
 
     static const char* resultReason(CredentialApplyResult result);

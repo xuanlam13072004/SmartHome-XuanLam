@@ -11,7 +11,8 @@ import type { ProductCatalog } from '../catalog/loader';
  */
 
 export class DeviceOperationRejection extends Error {
-    constructor(readonly reasonCode: string, message: string) {
+    /** [details] go back in the rejection ACK (bounded, e.g. attempts left). */
+    constructor(readonly reasonCode: string, message: string, readonly details?: Record<string, unknown>) {
         super(message);
         this.name = 'DeviceOperationRejection';
     }

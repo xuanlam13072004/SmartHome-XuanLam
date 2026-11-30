@@ -46,6 +46,9 @@ const envSchema = z.object({
     // Tokens per day for the whole system (protects the shared API key), assistant log retention.
     ASSISTANT_DAILY_TOKEN_CAP: z.coerce.number().int().positive().default(3000000),
     ASSISTANT_TURN_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+    // How long a command confirmed in the chat waits for the device's answer
+    // (door unlock: right PIN or not) before the reply says it is still on its way.
+    ASSISTANT_CONFIRM_WAIT_MS: z.coerce.number().int().min(0).max(30000).default(15000),
     // Weather (docs/architecture/weather.md): live = Open-Meteo forecasts (free for non-commercial use,
     // no key); mock = weather set in the Admin Console (demos, tests); off = no weather at all.
     WEATHER_MODE: z.enum(['off', 'live', 'mock']).default('live'),

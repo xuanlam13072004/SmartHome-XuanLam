@@ -9,7 +9,7 @@ import {
     isProtectedOperation,
     mayRun,
     operationLabel,
-    sceneActionProblem,
+    sceneStepProblem,
 } from './actions';
 import { loadSchedules, type SceneScheduleView } from './schedules';
 import type { SceneStepInput } from './schemas';
@@ -86,7 +86,7 @@ export async function listSceneActions(app: FastifyInstance, accountId: string) 
         const product = app.catalog.getProduct(device.product_id) as any;
         const actions = product && product.catalog_revision === device.catalog_revision
             ? Object.values(product.operations as Record<string, any>)
-                .filter(operation => !sceneActionProblem(operation) && mayRun(device, operation))
+                .filter(operation => !sceneStepProblem(product, operation) && mayRun(device, operation))
                 .map(operation => ({
                     instance_id: operation.instance_id as string,
                     instance_label: instanceLabel(product, operation.instance_id),
@@ -120,7 +120,11 @@ export async function resolveSteps(app: FastifyInstance, accountId: string, step
             ? app.catalog.getOperation(device.product_id, step.instance_id, step.operation) as any
             : null;
         if (!operation) throw httpError(400, 'OPERATION_NOT_SUPPORTED', `Step ${index + 1}: operation not supported`);
-        if (sceneActionProblem(operation)) {
+        const problem = sceneStepProblem(product, operation);
+        if (problem === 'DEVICE_PIN') {
+            throw httpError(400, 'SCENE_ACTION_NEEDS_PIN', `Step ${index + 1}: this operation needs the PIN each time it runs`);
+        }
+        if (problem) {
             throw httpError(400, 'SCENE_ACTION_NOT_ALLOWED', `Step ${index + 1}: this operation cannot be used in a scene`);
         }
         if (!mayRun(device, operation)) {
@@ -204,7 +208,7 @@ export async function listScenes(app: FastifyInstance, accountId: string, sceneI
             ? app.catalog.getOperation(row.product_id, row.instance_id, row.operation_name) as any
             : null;
         const available = Boolean(row.is_active && row.role && operation
-            && !sceneActionProblem(operation) && mayRun(row, operation));
+            && !sceneStepProblem(product, operation) && mayRun(row, operation));
         const list = stepsByScene.get(row.scene_id) ?? [];
         list.push({
             index: list.length,

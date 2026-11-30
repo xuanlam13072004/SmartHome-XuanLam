@@ -69,7 +69,8 @@ test.describe('scenes', { skip: skipWithoutDatabase }, () => {
             device.name,
             device.actions.map((action: any) => `${action.operation}${action.protected ? '*' : ''}`).sort(),
         ]));
-        assert.deepEqual(actions['Cửa chính'], ['clear_custom_message', 'lock', 'set_custom_message', 'unlock*']);
+        // Opening the door needs the door PIN each time (devicePin.ts): never a scene step.
+        assert.deepEqual(actions['Cửa chính'], ['clear_custom_message', 'lock', 'set_custom_message']);
         // Incidents need a runtime id: acknowledge/reset are not scene actions.
         assert.deepEqual(actions['Báo cháy bếp'], ['mute_siren*', 'resume_siren', 'test_siren*']);
         // Live view, playback, listing and deleting recordings all need a person or a time range.
@@ -78,10 +79,15 @@ test.describe('scenes', { skip: skipWithoutDatabase }, () => {
         // A viewer cannot control the door, so it offers nothing.
         assert.deepEqual((await call(member, 'GET', '/scenes/actions')).json().devices, []);
         const forbidden = await call(member, 'POST', '/scenes', {
-            name: 'Mở cửa', steps: [{ mac: door.mac, instance_id: 'main_lock', operation: 'unlock' }],
+            name: 'Khóa cửa', steps: [{ mac: door.mac, instance_id: 'main_lock', operation: 'lock' }],
         });
         assert.equal(forbidden.statusCode, 403);
         assert.equal(forbidden.json().error.code, 'OPERATION_FORBIDDEN');
+        const pinned = await call(owner, 'POST', '/scenes', {
+            name: 'Mở cửa', steps: [{ mac: door.mac, instance_id: 'main_lock', operation: 'unlock' }],
+        });
+        assert.equal(pinned.statusCode, 400);
+        assert.equal(pinned.json().error.code, 'SCENE_ACTION_NEEDS_PIN');
     });
 
     test('creates, edits and validates scenes', async () => {
@@ -125,7 +131,7 @@ test.describe('scenes', { skip: skipWithoutDatabase }, () => {
         assert.equal(duplicate.json().error.code, 'SCENE_NAME_TAKEN');
 
         const edited = await call(owner, 'PATCH', `/scenes/${scene.id}`, {
-            name: 'Đi làm', steps: [{ mac: door.mac, instance_id: 'main_lock', operation: 'unlock' }],
+            name: 'Đi làm', steps: [{ mac: cover.mac, instance_id: 'roof_automation', operation: 'set_control_mode', input: { mode: 'automatic' } }],
         });
         assert.equal(edited.statusCode, 200, edited.body);
         assert.equal(edited.json().scene.protected, true);
@@ -207,9 +213,9 @@ test.describe('scenes', { skip: skipWithoutDatabase }, () => {
 
     test('protected steps need the account password for every run', async () => {
         const owner = await signUp(app);
-        const door = await entrance(db, owner.id);
+        const cover = await roof(db, owner.id);
         const scene = (await call(owner, 'POST', '/scenes', {
-            name: 'Về nhà', steps: [{ mac: door.mac, instance_id: 'main_lock', operation: 'unlock' }],
+            name: 'Về nhà', steps: [{ mac: cover.mac, instance_id: 'roof_automation', operation: 'set_control_mode', input: { mode: 'automatic' } }],
         })).json().scene;
 
         const refused = await call(owner, 'POST', `/scenes/${scene.id}/run`);

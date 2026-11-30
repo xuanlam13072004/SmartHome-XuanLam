@@ -5,6 +5,7 @@ import { eventLabel, stateName, valueLabel } from '../automations/labels';
 import { NOTIFICATION_SEVERITIES } from '../../../../shared/notification-categories';
 import { chartMeasures, type ChartMeasure } from '../device/stats';
 import { instanceLabel, isProtectedOperation, mayRun, operationLabel, sceneActionProblem } from '../scenes/actions';
+import { devicePinRequirement } from '../device/devicePin';
 import { belowPlan } from '../payments/service';
 import { listScenes } from '../scenes/service';
 import { HISTORY_DAYS, isoDay, UNIT_LABELS } from './history';
@@ -35,8 +36,13 @@ export interface AssistantAction {
     instance_id: string;
     operation: string;
     label: string;
-    /** 'confirm' (a tap) or 'reauthenticate' (the password) before it runs; null runs at once. */
-    confirmation: 'confirm' | 'reauthenticate' | null;
+    /**
+     * Before it runs: 'confirm' (a tap), 'reauthenticate' (the password) or
+     * 'device_pin' (the door PIN, checked by the device); null runs at once.
+     */
+    confirmation: 'confirm' | 'reauthenticate' | 'device_pin' | null;
+    /** Digits of the PIN when confirmation is 'device_pin'. */
+    pin_length?: number;
     input: ActionInput | null;
 }
 
@@ -262,6 +268,7 @@ export function buildHomeContext(input: {
             .flatMap(operation => {
                 const parameter = singleInput(operation.input);
                 if (parameter === undefined) return [];
+                const pin = devicePinRequirement(product, operation);
                 const action: AssistantAction = {
                     id: `a${actions.length + 1}`,
                     mac: device.mac,
@@ -269,8 +276,10 @@ export function buildHomeContext(input: {
                     instance_id: operation.instance_id,
                     operation: operation.id,
                     label: operationLabel(operation, operation.id),
-                    confirmation: isProtectedOperation(operation)
-                        ? (operation.confirmation === 'reauthenticate' ? 'reauthenticate' : 'confirm') : null,
+                    confirmation: pin ? 'device_pin'
+                        : isProtectedOperation(operation)
+                            ? (operation.confirmation === 'reauthenticate' ? 'reauthenticate' : 'confirm') : null,
+                    ...(pin ? { pin_length: pin.length } : {}),
                     input: parameter,
                 };
                 actions.push(action);
@@ -278,7 +287,8 @@ export function buildHomeContext(input: {
                     id: action.id,
                     do: `${instanceLabel(product, operation.instance_id)}: ${action.label}`,
                     ...(parameter ? { value: describeInput(parameter.schema) } : {}),
-                    ...(action.confirmation ? { needs_confirmation: true } : {}),
+                    ...(action.confirmation === 'device_pin' ? { needs_pin: true }
+                        : action.confirmation ? { needs_confirmation: true } : {}),
                 }];
             });
         const deviceWatches: AssistantWatch[] = [];

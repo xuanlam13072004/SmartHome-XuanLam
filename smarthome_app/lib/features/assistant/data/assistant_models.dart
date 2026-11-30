@@ -18,6 +18,7 @@ class AssistantAction {
     this.reason,
     this.pendingId,
     this.confirmation,
+    this.pinLength,
   });
 
   /// device · scene
@@ -25,18 +26,23 @@ class AssistantAction {
   final String label;
   final String target;
 
-  /// sent · pending · failed · refused
+  /// sent · done (the device confirmed it) · pending · failed · refused;
+  /// running only in the app, while a confirmation waits for the device.
   final String status;
   final String? reason;
 
   /// Set while the command waits for the user's confirmation.
   final String? pendingId;
 
-  /// confirm (a tap) · reauthenticate (the password)
+  /// confirm (a tap) · reauthenticate (the password) · device_pin (the door PIN)
   final String? confirmation;
+
+  /// Digits of the door PIN when [confirmation] is device_pin.
+  final int? pinLength;
 
   bool get pending => status == 'pending' && pendingId != null;
   bool get needsPassword => confirmation == 'reauthenticate';
+  bool get needsPin => confirmation == 'device_pin';
 
   AssistantAction copyWith({required String status, String? reason}) => AssistantAction(
         kind: kind,
@@ -45,6 +51,7 @@ class AssistantAction {
         status: status,
         reason: reason,
         confirmation: confirmation,
+        pinLength: pinLength,
       );
 
   factory AssistantAction.fromJson(Map<String, dynamic> json) => AssistantAction(
@@ -55,6 +62,7 @@ class AssistantAction {
         reason: json['reason']?.toString(),
         pendingId: json['pending_id']?.toString(),
         confirmation: json['confirmation']?.toString(),
+        pinLength: json['pin_length'] is num ? (json['pin_length'] as num).toInt() : null,
       );
 }
 

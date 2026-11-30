@@ -218,6 +218,8 @@ class CapabilityAssembler {
         risk: operation.risk,
         confirmation: operation.confirmation,
         label: operation.presentation['label']?.toString() ?? '',
+        devicePinLength: operation.devicePinLength,
+        effects: operation.effects,
       );
 
   static dynamic _propertyValue(

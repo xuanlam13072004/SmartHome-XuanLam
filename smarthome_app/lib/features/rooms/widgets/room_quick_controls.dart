@@ -96,7 +96,9 @@ _QuickControl? _controlFor(BuildContext context, DeviceModel device) {
       final pump = property('irrigation_pump', 'pump_output_state');
       final running = productText(pump) == 'running';
       final moisture = property('soil_moisture_measurement', 'moisture_level')?.value;
-      final empty = productText(property('water_level_measurement', 'water_availability')) == 'empty';
+      final water = productText(property('water_level_measurement', 'water_availability'));
+      // The device waters only with water available.
+      final empty = water == 'empty' || water == 'low';
       final maximum = (_int(property('irrigation_policy', 'maximum_runtime_seconds')) ?? 900).clamp(30, 3600);
       final seconds = (_int(property('irrigation_policy', 'default_cycle_duration_seconds')) ?? 300).clamp(30, maximum);
       return _QuickControl(
@@ -104,7 +106,7 @@ _QuickControl? _controlFor(BuildContext context, DeviceModel device) {
         state: running
             ? 'Đang tưới'
             : empty
-                ? 'Bể đã cạn nước'
+                ? (water == 'low' ? 'Bể sắp hết nước' : 'Bể đã cạn nước')
                 : moisture is num
                     ? 'Độ ẩm đất ${moisture.round()}%'
                     : 'Đang nghỉ',

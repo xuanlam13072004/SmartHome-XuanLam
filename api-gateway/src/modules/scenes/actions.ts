@@ -9,6 +9,8 @@
  *   time (`format: date-time`).
  * The app lists only what GET /scenes/actions returns, so this is the one rule.
  */
+import { devicePinRequirement } from '../device/devicePin';
+
 type CatalogOperation = Record<string, any>;
 
 export type SceneActionProblem = 'RESOURCE_SESSION' | 'QUERY' | 'RUNTIME_INPUT';
@@ -22,6 +24,15 @@ export function sceneActionProblem(operation: CatalogOperation): SceneActionProb
         if (name.endsWith('_id') || schema?.format === 'date-time') return 'RUNTIME_INPUT';
     }
     return null;
+}
+
+/**
+ * [sceneActionProblem], plus what depends on the Product: an operation that
+ * needs the door PIN (devicePin.ts) is typed for each time it runs, so it is
+ * never a scene step.
+ */
+export function sceneStepProblem(product: unknown, operation: CatalogOperation): SceneActionProblem | 'DEVICE_PIN' | null {
+    return sceneActionProblem(operation) ?? (devicePinRequirement(product as any, operation) ? 'DEVICE_PIN' : null);
 }
 
 /**

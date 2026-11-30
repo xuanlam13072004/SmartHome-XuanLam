@@ -5,7 +5,7 @@ import { env } from '../../config/env';
 // @ts-ignore - shared CommonJS module
 import { validateObjectAgainstSchema } from '../../../../shared/validation';
 // @ts-ignore - shared CommonJS module
-import { CACHE_PREFIXES, REDIS_CHANNELS } from '../../../../shared/constants';
+import { CACHE_PREFIXES, REDIS_CHANNELS, TERMINAL_OPERATION_STATUSES } from '../../../../shared/constants';
 import { dispatchDeviceShadowOutboxEvent } from '../../workers/deviceShadowOutboxDispatcher';
 import { recordAudit } from '../activity/audit';
 import { dispatchTopologyOutboxEvent } from '../../workers/topologyOutboxDispatcher';
@@ -21,6 +21,7 @@ import {
     updateMediaSessionProjection,
     writeMediaSessionProjection,
 } from './mediaSessions';
+import { devicePinFormatValid, devicePinRequirement, sealForDevice, sealPinProof } from './devicePin';
 
 function buildError(message: string, statusCode: number, code: string) {
     const error = new Error(message) as any;
@@ -382,6 +383,8 @@ export async function createDeviceOperation(app: FastifyInstance, input: {
     idempotency_key?: string;
     expected_state_version?: number;
     reauthenticated?: boolean;
+    /** The door PIN the user typed, for an operation that needs it (devicePin.ts). */
+    device_pin?: string;
     internal_context?: Record<string, unknown>;
     resource_session?: {
         id: string;
@@ -434,6 +437,17 @@ export async function createDeviceOperation(app: FastifyInstance, input: {
         throw buildError(validation.error || 'Invalid operation input', 400, 'OPERATION_INPUT_INVALID');
     }
 
+    // The device checks the PIN; the Gateway only seals it for that device.
+    const pinRequirement = devicePinRequirement(product, operation);
+    let pinKey: string | null = null;
+    if (pinRequirement) {
+        if (!input.device_pin) throw buildError('The PIN is required', 403, 'DEVICE_PIN_REQUIRED');
+        if (!devicePinFormatValid(pinRequirement, input.device_pin)) {
+            throw buildError(`The PIN has ${pinRequirement.length} digits`, 400, 'DEVICE_PIN_FORMAT_INVALID');
+        }
+        pinKey = await devicePublicKey(app, mac);
+    }
+
     if (input.expected_state_version !== undefined) {
         const shadow = await app.mongo.db
             .collection<any>(env.MONGO_DEVICE_SHADOWS_COLLECTION)
@@ -455,6 +469,20 @@ export async function createDeviceOperation(app: FastifyInstance, input: {
     }
 
     const operationId = crypto.randomUUID();
+    let pinProof: ReturnType<typeof sealPinProof> | null = null;
+    if (pinKey) {
+        try {
+            pinProof = sealPinProof(pinKey, {
+                operation_id: operationId,
+                device_id: mac,
+                instance_id: input.instance_id,
+                operation_name: input.operation_name,
+                pin: input.device_pin!,
+            });
+        } catch {
+            throw buildError('Device credential key is unusable', 409, 'CREDENTIAL_KEY_UNAVAILABLE');
+        }
+    }
     const timeoutAt = new Date(Date.now() + Number(operation.timeout_ms) + 5000);
     const message = {
         schema: 'device.operation.v2',
@@ -467,7 +495,10 @@ export async function createDeviceOperation(app: FastifyInstance, input: {
         instance_id: input.instance_id,
         operation_name: input.operation_name,
         input: operationInput,
-        context: input.internal_context || {},
+        context: {
+            ...(input.internal_context || {}),
+            ...(pinProof ? { access_proof: pinProof } : {}),
+        },
         topology: null,
         created_at: new Date().toISOString(),
         timeout_at: timeoutAt.toISOString(),
@@ -759,6 +790,34 @@ export async function getDeviceOperation(
     return { ...row, result: boundOperationResult(row.result) };
 }
 
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * Waits for [operationId] to end (succeeded, rejected, failed, timed out,
+ * cancelled), polling every [intervalMs]; null when it is still running
+ * after [timeoutMs]. For a reply that must say what the device did.
+ */
+export async function waitForDeviceOperation(
+    app: FastifyInstance,
+    operationId: string,
+    timeoutMs: number,
+    intervalMs = 250,
+): Promise<{ status: string; reason_code: string | null; result: Record<string, unknown> | null } | null> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+        const found = await app.pg.query(
+            'SELECT status, reason_code, result FROM device_operations WHERE id = $1',
+            [operationId],
+        );
+        const row = found.rows[0];
+        if (row && TERMINAL_OPERATION_STATUSES.has(row.status)) {
+            return { status: row.status, reason_code: row.reason_code ?? null, result: boundOperationResult(row.result) };
+        }
+        if (Date.now() >= deadline) return null;
+        await sleep(Math.min(intervalMs, Math.max(0, deadline - Date.now())));
+    }
+}
+
 export async function getDeviceResourceSession(
     app: FastifyInstance,
     macInput: string,
@@ -788,6 +847,17 @@ export async function getDeviceResourceSession(
         session.status = 'expired';
     }
     return session;
+}
+
+/** The key the device opens sealed credentials and PIN proofs with. */
+async function devicePublicKey(app: FastifyInstance, mac: string): Promise<string> {
+    const factory = await app.pg.query(
+        `SELECT credential_public_key_pem FROM factory_devices WHERE mac = $1`,
+        [mac],
+    );
+    const publicKey = factory.rows[0]?.credential_public_key_pem;
+    if (!publicKey) throw buildError('Device credential key is unavailable', 409, 'CREDENTIAL_KEY_UNAVAILABLE');
+    return publicKey;
 }
 
 function validateCredentialMaterial(material: string, credential: any) {
@@ -838,12 +908,7 @@ export async function replaceDeviceCredential(app: FastifyInstance, input: {
         if (existing.rows[0]) return { job_id: existing.rows[0].id, status: existing.rows[0].status };
     }
 
-    const factory = await app.pg.query(
-        `SELECT credential_public_key_pem FROM factory_devices WHERE mac = $1`,
-        [mac],
-    );
-    const publicKey = factory.rows[0]?.credential_public_key_pem;
-    if (!publicKey) throw buildError('Device credential key is unavailable', 409, 'CREDENTIAL_KEY_UNAVAILABLE');
+    const publicKey = await devicePublicKey(app, mac);
 
     const jobId = crypto.randomUUID();
     const credentialId = crypto.randomUUID();
@@ -860,13 +925,7 @@ export async function replaceDeviceCredential(app: FastifyInstance, input: {
         instance_id: input.instance_id,
         credential_name: input.credential_name,
         action: 'replace',
-        encrypted_envelope: {
-            algorithm: 'RSA-OAEP-256+A256GCM',
-            encrypted_key_base64: '',
-            iv_base64: '',
-            ciphertext_base64: '',
-            auth_tag_base64: '',
-        },
+        encrypted_envelope: null as ReturnType<typeof sealForDevice> | null,
         created_at: new Date().toISOString(),
         timeout_at: timeoutAt.toISOString(),
     };
@@ -903,31 +962,13 @@ export async function replaceDeviceCredential(app: FastifyInstance, input: {
                 ],
             );
         }
-        const envelopeKey = crypto.randomBytes(32);
-        const envelopeIv = crypto.randomBytes(12);
-        const envelopeCipher = crypto.createCipheriv('aes-256-gcm', envelopeKey, envelopeIv);
-        const envelopePlaintext = Buffer.from(JSON.stringify({
+        message.encrypted_envelope = sealForDevice(publicKey, {
             job_id: jobId,
             credential_id: storedCredentialId,
             instance_id: input.instance_id,
             credential_name: input.credential_name,
             material: input.material,
-        }), 'utf8');
-        const envelopeCiphertext = Buffer.concat([
-            envelopeCipher.update(envelopePlaintext),
-            envelopeCipher.final(),
-        ]);
-        message.encrypted_envelope.encrypted_key_base64 = crypto.publicEncrypt(
-            {
-                key: publicKey,
-                padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
-                oaepHash: 'sha256',
-            },
-            envelopeKey,
-        ).toString('base64');
-        message.encrypted_envelope.iv_base64 = envelopeIv.toString('base64');
-        message.encrypted_envelope.ciphertext_base64 = envelopeCiphertext.toString('base64');
-        message.encrypted_envelope.auth_tag_base64 = envelopeCipher.getAuthTag().toString('base64');
+        });
         await client.query(
             `INSERT INTO credential_jobs
                 (id, device_id, credential_id, actor_account_id, instance_id,

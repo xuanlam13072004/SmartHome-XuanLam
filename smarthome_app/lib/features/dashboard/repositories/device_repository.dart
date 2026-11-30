@@ -6,13 +6,20 @@ import '../../../domain/mappers/capability_assembler.dart';
 import '../../../domain/mappers/product_mapper.dart';
 import '../../../core/widgets/indicators/status_badge.dart' show DeviceStatus;
 import '../models/capability_model.dart';
+import '../models/operation_outcome.dart';
 import '../../../domain/models/device_topology.dart';
 
 abstract class IDeviceRepository {
   Future<List<DeviceModel>> getDevices();
-  Future<void> updateCapability(
+  /// Sends the operation; returns its id (null when the server gave none).
+  Future<String?> updateCapability(
       String mac, CapabilityModel capability, dynamic value,
-      {String? reauthToken});
+      {String? reauthToken, String? devicePin});
+
+  /// What the device answered for [operationId], polled until it ends; null
+  /// when it has not ended within [timeout] or could not be read.
+  Future<DeviceOperationOutcome?> waitForOperation(String mac, String operationId,
+      {Duration timeout = const Duration(seconds: 12)});
   Future<DeviceModel> claimDevice(String mac, String secretKey, {String? name});
   Future<DeviceModel> updateDeviceName(String mac, String name);
   Future<void> unpairDevice(String mac);
@@ -200,15 +207,15 @@ class ApiDeviceRepository implements IDeviceRepository {
   }
 
   @override
-  Future<void> updateCapability(
+  Future<String?> updateCapability(
       String mac, CapabilityModel capability, dynamic value,
-      {String? reauthToken}) async {
+      {String? reauthToken, String? devicePin}) async {
     final operation = capability.resolveOperation(value);
     final input = operation.inputNames.isEmpty
         ? <String, dynamic>{}
         : <String, dynamic>{operation.inputNames.single: value};
 
-    await remoteDataSource.createOperation(
+    final created = await remoteDataSource.createOperation(
       mac,
       capability.instance,
       operation.operationName,
@@ -217,7 +224,29 @@ class ApiDeviceRepository implements IDeviceRepository {
       idempotencyKey:
           '${DateTime.now().microsecondsSinceEpoch}-${capability.instance}-${operation.operationName}',
       reauthToken: reauthToken,
+      devicePin: devicePin,
     );
+    final id = created['operation_id']?.toString();
+    return id == null || id.isEmpty ? null : id;
+  }
+
+  @override
+  Future<DeviceOperationOutcome?> waitForOperation(String mac, String operationId,
+      {Duration timeout = const Duration(seconds: 12)}) async {
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      final Map<String, dynamic> operation;
+      try {
+        operation = await remoteDataSource.getOperation(mac, operationId);
+      } catch (_) {
+        return null;
+      }
+      if (DeviceOperationOutcome.terminalStatuses.contains(operation['status']?.toString())) {
+        return DeviceOperationOutcome.fromJson(operation);
+      }
+    }
+    return null;
   }
 
   @override

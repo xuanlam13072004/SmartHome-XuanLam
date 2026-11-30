@@ -208,21 +208,32 @@ class AssistantChat extends ChangeNotifier {
     }
   }
 
-  /// Runs a command that waited for the user ([reauthToken] after the password).
-  Future<void> confirmAction(ChatEntry entry, AssistantAction action, {String? reauthToken}) async {
+  /// Runs a command that waited for the user ([reauthToken] after the
+  /// password, [devicePin] for a door) and returns it as it is now: done,
+  /// failed, or waiting again after a wrong PIN.
+  Future<AssistantAction?> confirmAction(ChatEntry entry, AssistantAction action,
+      {String? reauthToken, String? devicePin}) async {
+    final index = entry.actions.indexOf(action);
+    if (index < 0) return null;
+    // The device answers within seconds; meanwhile the row shows it is running.
+    entry.actions[index] = action.copyWith(status: 'running');
+    _changed();
+    AssistantAction? now;
     try {
-      final result = await _api.confirm(action.pendingId!, reauthToken: reauthToken);
-      final index = entry.actions.indexOf(action);
-      if (index >= 0) entry.actions[index] = result.action;
+      final result = await _api.confirm(action.pendingId!, reauthToken: reauthToken, devicePin: devicePin);
+      now = result.action;
+      entry.actions[index] = now;
       _say(ChatEntry.assistant(result.reply));
     } catch (error) {
-      if (AppErrorMapper.codeOf(error) == 'ASSISTANT_PENDING_NOT_FOUND') {
-        final index = entry.actions.indexOf(action);
-        if (index >= 0) entry.actions[index] = action.copyWith(status: 'failed', reason: 'hết hạn');
-      }
+      final code = AppErrorMapper.codeOf(error);
+      // A PIN that never left the app (missing, wrong length): the command still waits.
+      entry.actions[index] = code == 'ASSISTANT_PENDING_NOT_FOUND'
+          ? action.copyWith(status: 'failed', reason: 'hết hạn')
+          : action;
       _error(error);
     }
     _changed();
+    return now;
   }
 
   /// The user saved a draft: the scene/automation is created now.

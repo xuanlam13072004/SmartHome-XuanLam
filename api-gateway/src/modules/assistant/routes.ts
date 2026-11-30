@@ -15,7 +15,13 @@ const accountIdOf = (request: FastifyRequest) => (request.user as { userId: stri
 const turns = { max: 20, timeWindow: '1 minute' };
 
 const messageSchema = z.object({ body: z.object({ text: z.string().trim().min(1).max(500) }) });
-const confirmSchema = z.object({ body: z.object({ pending_id: z.string().min(8).max(32) }) });
+const confirmSchema = z.object({
+    body: z.object({
+        pending_id: z.string().min(8).max(32),
+        // The door PIN for a command that needs it; sealed for the device, never stored.
+        device_pin: z.string().regex(/^\d{1,12}$/).optional(),
+    }),
+});
 const saveDraftSchema = z.object({
     params: z.object({ draftId: z.string().regex(/^[A-Za-z0-9_-]{8,32}$/) }),
     // An IANA name such as Asia/Ho_Chi_Minh; PostgreSQL checks that it exists.
@@ -63,15 +69,19 @@ const assistantRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         };
     });
 
-    // A command that needs confirmation (X-Reauth-Token when it needs the password).
+    // A command that needs confirmation (X-Reauth-Token when it needs the password,
+    // device_pin when it opens a door). Answers once the device has (or 15 s).
     app.post('/assistant/confirm', {
         preHandler: [app.authenticate],
         config: typedRouteConfig({ zodSchema: confirmSchema, rateLimit: turns }),
-    }, async (request) => ({
-        success: true,
-        ...(await confirmPending(app, accountIdOf(request), (request.body as { pending_id: string }).pending_id,
-            hasRecentReauthentication(app, request))),
-    }));
+    }, async (request) => {
+        const body = request.body as { pending_id: string; device_pin?: string };
+        return {
+            success: true,
+            ...(await confirmPending(app, accountIdOf(request), body.pending_id,
+                hasRecentReauthentication(app, request), body.device_pin)),
+        };
+    });
 
     // A scene or automation the assistant drafted, saved when the user taps "Lưu".
     app.post('/assistant/drafts/:draftId/save', {

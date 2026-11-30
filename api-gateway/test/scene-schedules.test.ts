@@ -104,19 +104,23 @@ test.describe('scene schedules', { skip: skipWithoutDatabase }, () => {
         const door = await createOwnedDevice(db.pool, owner.id, {
             name: 'Cửa chính', productId: 'prod_entrance_controller', catalogRevision: 6,
         });
-        const unlock = { mac: door.mac, instance_id: 'main_lock', operation: 'unlock' };
+        const cover = await createOwnedDevice(db.pool, owner.id, {
+            name: 'Mái che', productId: 'prod_roof_controller', catalogRevision: 2,
+        });
+        // Changing the roof mode is confirmed in the app, so a scene with it needs the password.
+        const guarded = { mac: cover.mac, instance_id: 'roof_automation', operation: 'set_control_mode', input: { mode: 'automatic' } };
         const lock = { mac: door.mac, instance_id: 'main_lock', operation: 'lock' };
-        const welcome = (await call(owner, 'POST', '/scenes', { name: 'Về nhà', steps: [unlock] })).json().scene;
+        const welcome = (await call(owner, 'POST', '/scenes', { name: 'Về nhà', steps: [guarded] })).json().scene;
         const refused = await call(owner, 'POST', `/scenes/${welcome.id}/schedules`, { time: '17:00', days: [1], timezone: ZONE });
         assert.equal(refused.json().error.code, 'SCENE_PROTECTED_STEPS');
 
         const night = (await call(owner, 'POST', '/scenes', { name: 'Đi ngủ', steps: [lock] })).json().scene;
         const schedule = (await call(owner, 'POST', `/scenes/${night.id}/schedules`, { time: '22:30', days: [1, 2, 3], timezone: ZONE })).json().schedule;
-        const blocked = await call(owner, 'PATCH', `/scenes/${night.id}`, { steps: [lock, unlock] });
+        const blocked = await call(owner, 'PATCH', `/scenes/${night.id}`, { steps: [lock, guarded] });
         assert.equal(blocked.json().error.code, 'SCENE_HAS_SCHEDULES');
 
         await call(owner, 'PATCH', `/scene-schedules/${schedule.id}`, { enabled: false });
-        assert.equal((await call(owner, 'PATCH', `/scenes/${night.id}`, { steps: [lock, unlock] })).statusCode, 200);
+        assert.equal((await call(owner, 'PATCH', `/scenes/${night.id}`, { steps: [lock, guarded] })).statusCode, 200);
         const reEnable = await call(owner, 'PATCH', `/scene-schedules/${schedule.id}`, { enabled: true });
         assert.equal(reEnable.json().error.code, 'SCENE_PROTECTED_STEPS');
     });

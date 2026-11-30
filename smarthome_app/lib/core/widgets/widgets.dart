@@ -27,3 +27,6 @@ export 'cards/color_card.dart';
 
 // Sheets
 export 'sheets/reorder_sheet.dart';
+
+// Dialogs
+export 'dialogs/text_prompt_dialog.dart';

@@ -59,6 +59,14 @@ struct PendingOperation {
     std::uint64_t deadlineMillis = 0;
 };
 
+// Bounded ACK details the app shows (docs/architecture/door-pin.md); a
+// negative or zero value is left out.
+struct AckDetails {
+    int attemptsRemaining = -1;
+    int lockoutSeconds = 0;
+    int relockAfterSeconds = 0;
+};
+
 WiFiClient wifiClient;
 PubSubClient mqtt(wifiClient);
 Preferences runtimePreferences;
@@ -257,7 +265,8 @@ void publishOperationAck(
     const String& targetDeviceId,
     const char* status,
     const char* reason,
-    const AckRoute& route
+    const AckRoute& route,
+    const AckDetails& extra = {}
 ) {
     JsonDocument document;
     document["schema"] = "device.operation.ack.v2";
@@ -266,6 +275,12 @@ void publishOperationAck(
     document["status"] = status;
     document["observed_at"] = isoTimestamp();
     if (reason && reason[0] != '\0') document["reason_code"] = reason;
+    if (extra.attemptsRemaining >= 0 || extra.lockoutSeconds > 0 || extra.relockAfterSeconds > 0) {
+        JsonObject details = document["details"].to<JsonObject>();
+        if (extra.attemptsRemaining >= 0) details["attempts_remaining"] = extra.attemptsRemaining;
+        if (extra.lockoutSeconds > 0) details["lockout_seconds"] = extra.lockoutSeconds;
+        if (extra.relockAfterSeconds > 0) details["relock_after_seconds"] = extra.relockAfterSeconds;
+    }
     JsonObject transport = document["transport"].to<JsonObject>();
     transport["mode"] = route.mode;
     transport["network_id"] = route.networkId;
@@ -307,12 +322,17 @@ void completePendingOperation() {
         && persistedStableState == snapshot.lockState
     ) {
         rememberReceipt(pendingOperation.id, "succeeded");
+        AckDetails extra;
+        if (snapshot.phase == EntrancePhase::UnlockedWaitOpen) {
+            extra.relockAfterSeconds = static_cast<int>(EntranceController::UnlockWaitMs / 1000);
+        }
         publishOperationAck(
             pendingOperation.id,
             pendingOperation.targetDeviceId,
             "succeeded",
             "",
-            pendingOperation.route
+            pendingOperation.route,
+            extra
         );
         pendingOperation = {};
         telemetryRequested = true;
@@ -611,10 +631,67 @@ void rejectOperation(
     const String& operationId,
     const String& targetDeviceId,
     const AckRoute& route,
-    const char* reason
+    const char* reason,
+    const AckDetails& extra = {}
 ) {
     rememberReceipt(operationId, "rejected", reason);
-    publishOperationAck(operationId, targetDeviceId, "rejected", reason, route);
+    publishOperationAck(operationId, targetDeviceId, "rejected", reason, route, extra);
+}
+
+// A remote unlock carries the door PIN sealed for this operation; it is
+// checked like a PIN typed on the keypad (same attempts and lockout). Returns
+// false when the operation was refused (and answered).
+bool admitRemoteUnlock(
+    JsonDocument& document,
+    const String& operationId,
+    const String& targetDeviceId,
+    const AckRoute& ackRoute
+) {
+    const auto proof = pinStore.verifyAccessProof(
+        document["context"]["access_proof"].as<JsonObjectConst>(),
+        operationId.c_str(),
+        deviceMac.c_str(),
+        "main_lock",
+        "unlock"
+    );
+    if (proof == AccessProofResult::Invalid) {
+        rejectOperation(operationId, targetDeviceId, ackRoute, "DEVICE_PIN_PROOF_INVALID");
+        return false;
+    }
+    const RemotePin pin = proof == AccessProofResult::Matches
+        ? RemotePin::Match
+        : proof == AccessProofResult::Mismatch ? RemotePin::Mismatch : RemotePin::Missing;
+    const auto result = entrance.requestRemoteUnlock(pin, "remote_command", nowMillis());
+    if (result == EntranceActionResult::Applied) return true;
+    syncControllerState();
+    const auto& snapshot = entrance.snapshot();
+    AckDetails extra;
+    const std::uint64_t now = nowMillis();
+    const int lockoutLeft = snapshot.lockoutUntilMillis > now
+        ? static_cast<int>((snapshot.lockoutUntilMillis - now + 999) / 1000)
+        : 0;
+    switch (result) {
+        case EntranceActionResult::PinNotConfigured:
+            rejectOperation(operationId, targetDeviceId, ackRoute, "DEVICE_PIN_NOT_SET");
+            break;
+        case EntranceActionResult::KeypadLockedOut:
+            extra.lockoutSeconds = lockoutLeft;
+            rejectOperation(operationId, targetDeviceId, ackRoute, "DEVICE_PIN_LOCKED_OUT", extra);
+            break;
+        case EntranceActionResult::PinRejected:
+            extra.attemptsRemaining = snapshot.attemptsRemaining;
+            extra.lockoutSeconds = lockoutLeft;
+            rejectOperation(operationId, targetDeviceId, ackRoute, "DEVICE_PIN_INVALID", extra);
+            break;
+        case EntranceActionResult::UnsafeDoorPosition:
+            rejectOperation(operationId, targetDeviceId, ackRoute, "UNSAFE_DOOR_POSITION");
+            break;
+        default:
+            rejectOperation(operationId, targetDeviceId, ackRoute, "DEVICE_PIN_REQUIRED");
+            break;
+    }
+    telemetryRequested = true;
+    return false;
 }
 
 void handleOperation(JsonDocument& document, bool receivedOnHubTopic) {
@@ -663,9 +740,10 @@ void handleOperation(JsonDocument& document, bool receivedOnHubTopic) {
     const String name = document["operation_name"] | "";
     JsonObjectConst input = document["input"].as<JsonObjectConst>();
     if (instance == "main_lock" && (name == "lock" || name == "unlock")) {
+        if (name == "unlock" && !admitRemoteUnlock(document, operationId, targetDeviceId, ackRoute)) return;
         const auto result = name == "lock"
             ? entrance.requestLock(EntranceSource::Remote, "remote_command", nowMillis())
-            : entrance.requestUnlock(EntranceSource::Remote, "remote_command", nowMillis());
+            : EntranceActionResult::Applied;
         if (result == EntranceActionResult::UnsafeDoorPosition) {
             rejectOperation(operationId, targetDeviceId, ackRoute, "UNSAFE_DOOR_POSITION");
             return;
@@ -677,7 +755,11 @@ void handleOperation(JsonDocument& document, bool receivedOnHubTopic) {
             && persistedStableState == entrance.snapshot().lockState
         ) {
             rememberReceipt(operationId, "succeeded");
-            publishOperationAck(operationId, targetDeviceId, "succeeded", "", ackRoute);
+            AckDetails extra;
+            if (name == "unlock" && entrance.snapshot().phase == EntrancePhase::UnlockedWaitOpen) {
+                extra.relockAfterSeconds = static_cast<int>(EntranceController::UnlockWaitMs / 1000);
+            }
+            publishOperationAck(operationId, targetDeviceId, "succeeded", "", ackRoute, extra);
         } else {
             pendingOperation = {
                 true,
