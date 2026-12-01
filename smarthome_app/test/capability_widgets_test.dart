@@ -230,7 +230,10 @@ void main() {
         expect(find.text('Đèn phòng khách'), findsWidgets);
         expect(find.text('Độ sáng'), findsOneWidget);
         expect(find.text('Kết nối mạng'), findsOneWidget);
-        expect(find.text('Qua Hub'), findsWidgets);
+        expect(find.text('Kết nối qua thiết bị trung tâm'), findsOneWidget);
+        for (final jargon in ['Phiên topology', 'Thứ tự ưu tiên', 'Hub hiện tại', '#7', 'Mạng network']) {
+          expect(find.textContaining(jargon), findsNothing, reason: jargon);
+        }
         expect(find.text('28.4°C'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });

@@ -150,6 +150,8 @@ class _ConnectionChip extends StatelessWidget {
       DeviceTransportMode.directFallback => Icons.wifi_rounded,
       _ => Icons.lan_rounded,
     };
+    // The sheet opens above the page, out of reach of its DeviceNames.
+    final hubName = DeviceNames.nameOf(context, topology.activeHubMac);
     return Tooltip(
       message: 'Kết nối mạng: ${topology.stateLabel}',
       child: InkWell(
@@ -161,30 +163,38 @@ class _ConnectionChip extends StatelessWidget {
           builder: (sheetContext) => SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md, AppSpacing.lg),
-              child: DeviceTopologyPanel(topology: topology),
+              child: DeviceTopologyPanel(topology: topology, hubName: hubName),
             ),
           ),
         ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: context.colorScheme.primary.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(AppRadius.full),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 15, color: context.colorScheme.primary),
-                const SizedBox(width: 4),
-                Text(
-                  topology.connectionLabel,
-                  style: context.textTheme.labelSmall?.copyWith(
-                    color: context.colorScheme.primary,
-                    fontWeight: FontWeight.w700,
+        child: ConstrainedBox(
+          // Narrow phones and large text: the label shortens, the status keeps room.
+          constraints: const BoxConstraints(maxWidth: 150),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: context.colorScheme.primary.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(AppRadius.full),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 15, color: context.colorScheme.primary),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      topology.connectionLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.textTheme.labelSmall?.copyWith(
+                        color: context.colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

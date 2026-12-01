@@ -174,7 +174,7 @@ void main() {
     expect(find.text('Đang đóng mái…'), findsOneWidget);
     expect(find.text('Khô ráo'), findsOneWidget);
     expect(find.text('Kết nối mạng'), findsNothing, reason: 'Hub–Node is in the chip sheet');
-    expect(find.text('Qua Hub'), findsOneWidget);
+    expect(find.text('Qua trung tâm'), findsOneWidget);
 
     await _tapText(tester, 'Mở mái');
     await tester.ensureVisible(find.byType(Switch));
@@ -183,7 +183,7 @@ void main() {
 
     expect(requests, [('open', 'opening'), ('set_control_mode', 'automatic')]);
 
-    await tester.tap(find.text('Qua Hub'));
+    await tester.tap(find.text('Qua trung tâm'));
     await _settle(tester);
     expect(find.text('Kết nối mạng'), findsOneWidget);
     expect(tester.takeException(), isNull);

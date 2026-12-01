@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -9,6 +10,26 @@ import '../providers/devices_provider.dart';
 import '../../rooms/presentation/room_picker_sheet.dart';
 import '../../rooms/providers/rooms_providers.dart';
 import '../../rooms/room_icons.dart';
+
+/// What the server accepts when a device is added (api-gateway claimSchema).
+abstract final class DeviceClaimRules {
+  static final RegExp code = RegExp(r'^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$');
+  static const int secretMin = 8;
+  static const int secretMax = 128;
+  static const int nameMax = 120;
+
+  /// Why the form cannot be sent yet, in the user's words (null: it can).
+  static String? problem({required String code, required String secret}) {
+    if (code.isEmpty || secret.isEmpty) return 'Hãy nhập mã thiết bị và mã bảo mật in trên tem';
+    if (!DeviceClaimRules.code.hasMatch(code)) {
+      return 'Mã thiết bị chưa đúng. Mã gồm 6 cặp chữ số hoặc chữ A–F, ví dụ AA:BB:CC:DD:EE:FF';
+    }
+    if (secret.length < secretMin || secret.length > secretMax) {
+      return 'Mã bảo mật chưa đúng. Hãy nhập lại đúng như in trên tem';
+    }
+    return null;
+  }
+}
 
 class AddDeviceSheet extends ConsumerStatefulWidget {
   const AddDeviceSheet({
@@ -54,18 +75,9 @@ class _AddDeviceSheetState extends ConsumerState<AddDeviceSheet> {
     final secret = _secretKeyController.text.trim();
     final name = _nameController.text.trim();
 
-    if (mac.isEmpty || secret.isEmpty) {
-      setState(() {
-        _errorMsg = 'Vui lòng nhập MAC Address và Mã xác thực';
-      });
-      return;
-    }
-
-    final macRegex = RegExp(r'^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$');
-    if (!macRegex.hasMatch(mac)) {
-      setState(() {
-        _errorMsg = 'MAC Address không hợp lệ (VD: AA:BB:CC:DD:EE:FF)';
-      });
+    final problem = DeviceClaimRules.problem(code: mac, secret: secret);
+    if (problem != null) {
+      setState(() => _errorMsg = problem);
       return;
     }
 
@@ -152,20 +164,22 @@ class _AddDeviceSheetState extends ConsumerState<AddDeviceSheet> {
             _buildTextField(
               context: context,
               controller: _macController,
-              label: 'MAC Address',
-              hintText: 'AA:BB:CC:DD:EE:FF',
+              label: 'Mã thiết bị',
+              hintText: 'VD: AA:BB:CC:DD:EE:FF (in trên tem)',
               prefixIcon: LucideIcons.cpu,
               readOnly: widget.initialMac != null,
+              maxLength: 17,
             ),
             const SizedBox(height: AppSpacing.md),
             _buildTextField(
               context: context,
               controller: _secretKeyController,
-              label: 'Mã xác thực (Secret Key)',
-              hintText: 'Nhập mã được in trên thiết bị',
+              label: 'Mã bảo mật',
+              hintText: 'Mã in trên tem của thiết bị',
               prefixIcon: LucideIcons.key,
               obscureText: true,
               readOnly: widget.initialSecret != null,
+              maxLength: DeviceClaimRules.secretMax,
             ),
             const SizedBox(height: AppSpacing.md),
             _buildTextField(
@@ -174,6 +188,7 @@ class _AddDeviceSheetState extends ConsumerState<AddDeviceSheet> {
               label: 'Tên thiết bị (Tùy chọn)',
               hintText: 'VD: Cửa cổng chính',
               prefixIcon: LucideIcons.type,
+              maxLength: DeviceClaimRules.nameMax,
             ),
             const SizedBox(height: AppSpacing.md),
             _buildRoomField(context),
@@ -258,6 +273,7 @@ class _AddDeviceSheetState extends ConsumerState<AddDeviceSheet> {
     required IconData prefixIcon,
     bool obscureText = false,
     bool readOnly = false,
+    int? maxLength,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -274,6 +290,8 @@ class _AddDeviceSheetState extends ConsumerState<AddDeviceSheet> {
           controller: controller,
           obscureText: obscureText,
           readOnly: readOnly,
+          // A quiet limit (no counter) at what the server accepts.
+          inputFormatters: [if (maxLength != null) LengthLimitingTextInputFormatter(maxLength)],
           style: TextStyle(
             color: readOnly ? context.colorScheme.onSurfaceVariant : null,
           ),

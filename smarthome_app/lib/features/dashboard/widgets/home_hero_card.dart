@@ -195,7 +195,7 @@ class HomeHeroCard extends ConsumerWidget {
     final chips = <Widget>[
       if (summary != null && statusChip) _statusChip(summary, ink),
       if (summary != null) _HeroChip(label: '${summary.online}/${summary.total} trực tuyến', ink: ink),
-      if (summary != null && summary.hubs > 0) _HeroChip(label: '${summary.hubs} Hub', ink: ink),
+      if (summary != null && summary.hubs > 0) _HeroChip(label: '${summary.hubs} thiết bị trung tâm', ink: ink),
     ];
     final icon = _icon(sky, weather);
     final Color iconColor;

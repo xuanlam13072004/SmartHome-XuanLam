@@ -77,15 +77,11 @@ class DeviceTopology {
       state == DeviceTopologyState.electing ||
       state == DeviceTopologyState.degradedDirect;
 
-  String get roleLabel => switch (role) {
-        DeviceTopologyRole.hub => 'Hub chính',
-        DeviceTopologyRole.node => 'Thiết bị Node',
-        DeviceTopologyRole.unknown => 'Chưa xác định',
-      };
-
+  // Shown to users: "trung tâm" (the hub) and plain words, never Hub/Node,
+  // epochs, ranks or network ids (decided 2026-12-01).
   String get connectionLabel => switch (transportMode) {
-        DeviceTransportMode.hub => 'Hub',
-        DeviceTransportMode.relay => 'Qua Hub',
+        DeviceTransportMode.hub => 'Trung tâm',
+        DeviceTransportMode.relay => 'Qua trung tâm',
         DeviceTransportMode.directFallback => 'Kết nối trực tiếp',
         DeviceTransportMode.offline => 'Ngoại tuyến',
         DeviceTransportMode.unknown => 'Đang xác định',

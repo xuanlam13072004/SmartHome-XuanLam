@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../features/splash/presentation/splash_screen.dart';
-import '../../features/init/presentation/init_screen.dart';
 import '../../features/auth/presentation/auth_screen.dart';
 import '../../features/auth/presentation/register_screen.dart';
 import '../../features/auth/providers/auth_provider.dart';
@@ -105,11 +104,6 @@ GoRouter router(Ref ref) {
         path: AppRoutes.splash,
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const SplashScreen(),
-      ),
-      GoRoute(
-        path: AppRoutes.init,
-        parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const InitScreen(),
       ),
       GoRoute(
         path: AppRoutes.auth,

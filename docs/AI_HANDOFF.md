@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-12-01 chiều (mục đầu: đợt sửa 2 sau rà soát — trạng thái thiết bị không bị ghi đè, lệnh lỗi chỉ hoàn lại đúng giá trị đó, tự kết nối lại khi quay về app, báo cháy/gas/khói toàn màn hình; tiếp theo: đợt sửa 1 — mở app khi mất mạng, Thử lại ở Tổng quan, lời báo lỗi, biểu tượng app quả cầu Ace và màn hình lúc mở không còn trắng; tiếp theo: sửa nút Đăng xuất, màn chờ/đăng nhập/đăng ký mới có Ace, "cần chú ý" nói rõ thiết bị và Ace trả lời khớp; tiếp theo: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-12-01 chiều (mục đầu: đợt sửa 3 sau rà soát — chữ và giao diện cho người dùng cuối: màn quét QR, thêm thiết bị, Giọng nói, mạng Hub–Node bằng lời dễ hiểu, trang thiết bị có nút quay lại, bỏ màn /init; tiếp theo: đợt sửa 2 — trạng thái thiết bị không bị ghi đè, lệnh lỗi chỉ hoàn lại đúng giá trị đó, tự kết nối lại khi quay về app, báo cháy/gas/khói toàn màn hình; tiếp theo: đợt sửa 1 — mở app khi mất mạng, Thử lại ở Tổng quan, lời báo lỗi, biểu tượng app quả cầu Ace và màn hình lúc mở không còn trắng; tiếp theo: sửa nút Đăng xuất, màn chờ/đăng nhập/đăng ký mới có Ace, "cần chú ý" nói rõ thiết bị và Ace trả lời khớp; tiếp theo: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -13,6 +13,45 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 5. Khi test simulator, dùng DB/test data được giới hạn rõ ràng; không để lại user, device, file video hoặc dữ liệu rác trong hệ thống người dùng.
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
+
+## Thay đổi ngày 2026-12-01 (chiều): đợt sửa 3 sau rà soát app
+
+Đợt 3 = mục 12–14, 16–19, 21, 22 (mục 15 đã làm ở đợt 1). Nguyên tắc: người dùng chỉ thấy
+những gì họ hiểu và làm được; không nhắc Simulator, JSON, MAC, Hub/Node, số phiên.
+
+- **Màn quét QR** (`qr_scanner_screen.dart`, mục 12, 13, 21):
+  - Hộp "Dán mã ghép nối" nói về tem QR, gợi ý "Dán mã ghép nối vào đây", không còn
+    "trong Simulator…", mẫu JSON hay "nhấn Ctrl+V".
+  - Camera lỗi → khối tiếng Việt `_CameraProblem` theo `MobileScannerErrorCode`: không có
+    quyền ("Ace chưa được dùng camera" + Thử lại), máy không có camera (không Thử lại), lỗi
+    khác (Thử lại). `errorBuilder` của thư viện chỉ còn nền đen.
+  - Bố cục theo kích thước màn: câu hướng dẫn ngay trên khung quét, hai nút ở đáy trong
+    `SafeArea`; ở 320 px không còn đè nhau. Nút đèn chỉ hiện khi camera đang chạy.
+  - `QRScannerScreen(controller:)` cho test truyền camera không tự bật.
+- **Thêm thiết bị bằng tay** (`add_device_sheet.dart`, mục 14): "Mã thiết bị", "Mã bảo
+  mật"; `DeviceClaimRules` khớp `claimSchema` của Gateway (mã dạng AA:BB:…, mã bảo mật
+  8–128 ký tự, tên tối đa 120, giới hạn im lặng bằng `LengthLimitingTextInputFormatter`).
+- **Thẻ Giọng nói** (`voice_screen.dart`, mục 16): bỏ AS-norm/cosine, số phiên bản chống
+  giả mạo, "tối đa N mẫu", "ngưỡng mặc định"; ví dụ "Đã nhớ 5 mẫu giọng của bạn",
+  "30 ngày qua: nhận ra bạn 12 lần, từ chối 1 lần".
+- **Mạng Hub–Node bằng lời dễ hiểu** (mục 17, người dùng chốt "Đổi sang lời dễ hiểu"):
+  - `DeviceTopologyPanel` chỉ còn một câu chính + một câu giải thích
+    (`DeviceTopologyPanel.explain`): "Đang là thiết bị trung tâm", "Kết nối qua Cửa chính",
+    "Đang kết nối thẳng tới máy chủ", "Thiết bị đang ngoại tuyến". Bỏ thứ tự ưu tiên, phiên
+    topology, MAC của Hub, mã mạng.
+  - Tên thiết bị trung tâm lấy từ `DeviceNames` (InheritedWidget do trang thiết bị đặt);
+    chip kết nối lấy tên trước khi mở bảng (bảng nằm ngoài cây trang).
+  - Nhãn chip trên trang thiết bị (`DeviceTopology.connectionLabel`): "Trung tâm", "Qua
+    trung tâm"; chip co lại (tối đa 150 px) thay vì tràn ở 320 px. Bỏ `TopologyBadge` (trùng
+    với câu chính) và `roleLabel`. Chip thẻ nhà "1 thiết bị trung tâm".
+- **Trang thiết bị lúc chưa có danh sách** (mục 18): đang tải hay lỗi đều có thanh tiêu đề
+  với nút quay lại; lỗi có lý do và "Thử lại". Danh sách cũ vẫn hiện khi tải lại hoặc tải
+  lại lỗi (`valueOrNull`). Mở thẳng từ thông báo mà không có gì để quay lại → về Tổng quan.
+- **Tên phiên đăng nhập** (mục 19): "Ứng dụng Ace · Android" (`client_info.dart`); phiên cũ
+  giữ tên cũ tới lần đăng nhập sau.
+- **Bỏ màn thừa** (mục 22): xóa `lib/features/init/` và đường dẫn `/init`.
+- Test: `test/end_user_text_test.dart`; sửa nhãn trong `capability_widgets_test.dart`,
+  `product_ui_registry_test.dart`.
 
 ## Thay đổi ngày 2026-12-01 (chiều): đợt sửa 2 sau rà soát app
 

@@ -1,19 +1,42 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../../core/core.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../../domain/models/device_topology.dart';
-import 'topology_badge.dart';
 
+/// Names of the account's devices by mac, so the network panel can say
+/// "Kết nối qua Cửa chính" instead of a code. The device page puts it above
+/// the product view.
+class DeviceNames extends InheritedWidget {
+  const DeviceNames({super.key, required this.byMac, required super.child});
+
+  final Map<String, String> byMac;
+
+  static String? nameOf(BuildContext context, String? mac) =>
+      mac == null ? null : context.dependOnInheritedWidgetOfExactType<DeviceNames>()?.byMac[mac];
+
+  @override
+  bool updateShouldNotify(DeviceNames oldWidget) => !mapEquals(oldWidget.byMac, byMac);
+}
+
+/// How a device reaches the server, in plain words: the central device
+/// (hub) that others connect through, through which device, or directly
+/// while a new central device is chosen. No codes, ranks or network ids.
 class DeviceTopologyPanel extends StatelessWidget {
   const DeviceTopologyPanel({
     super.key,
     required this.topology,
+    this.hubName,
   });
 
   final DeviceTopology topology;
 
+  /// The central device's name; looked up in [DeviceNames] when not given.
+  final String? hubName;
+
   @override
   Widget build(BuildContext context) {
+    final (headline, detail) = explain(topology, hubName ?? DeviceNames.nameOf(context, topology.activeHubMac));
     return NeuCard(
       padding: const EdgeInsets.all(AppSpacing.lg),
       child: Column(
@@ -49,35 +72,6 @@ class DeviceTopologyPanel extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: AppSpacing.sm),
-              TopologyBadge(topology: topology),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.lg),
-          Wrap(
-            spacing: AppSpacing.md,
-            runSpacing: AppSpacing.md,
-            children: [
-              _TopologyFact(
-                label: 'Vai trò',
-                value: topology.roleLabel,
-              ),
-              _TopologyFact(
-                label: 'Thứ tự ưu tiên',
-                value: topology.joinRank == null
-                    ? 'Đang đồng bộ'
-                    : '#${topology.joinRank}',
-              ),
-              _TopologyFact(
-                label: 'Hub hiện tại',
-                value: topology.isHub
-                    ? 'Thiết bị này'
-                    : _shortMac(topology.activeHubMac),
-              ),
-              _TopologyFact(
-                label: 'Phiên topology',
-                value: '#${topology.epoch}',
-              ),
             ],
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -105,20 +99,22 @@ class DeviceTopologyPanel extends StatelessWidget {
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
-                  child: Text(
-                    _description(),
-                    style: context.textTheme.bodySmall?.copyWith(height: 1.45),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        headline,
+                        style: context.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        detail,
+                        style: context.textTheme.bodySmall?.copyWith(height: 1.45),
+                      ),
+                    ],
                   ),
                 ),
               ],
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Text(
-            'Mạng ${_shortNetworkId(topology.networkId)}',
-            style: context.textTheme.labelSmall?.copyWith(
-              color: context.colorScheme.onSurfaceVariant,
-              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ],
@@ -126,66 +122,34 @@ class DeviceTopologyPanel extends StatelessWidget {
     );
   }
 
-  String _description() {
+  /// What the panel says: a headline and one sentence. [hub] is the central
+  /// device's name, when known.
+  static (String, String) explain(DeviceTopology topology, String? hub) {
+    if (topology.transportMode == DeviceTransportMode.offline) {
+      return (
+        'Thiết bị đang ngoại tuyến',
+        'Khi thiết bị có điện và mạng trở lại, nó sẽ tự kết nối lại.',
+      );
+    }
     if (topology.usesDirectFallback || topology.isOptimizing) {
-      return 'Thiết bị vẫn duy trì kết nối trực tiếp trong lúc hệ thống '
-          'tự chọn và đồng bộ Hub phù hợp.';
+      return (
+        'Đang kết nối thẳng tới máy chủ',
+        'Thiết bị vẫn hoạt động bình thường trong lúc hệ thống chọn thiết bị trung tâm phù hợp.',
+      );
     }
     if (topology.isHub) {
-      return 'Thiết bị đang làm Hub chính và chuyển tiếp dữ liệu cho các '
-          'Node trong cùng mạng.';
+      return (
+        'Đang là thiết bị trung tâm',
+        'Các thiết bị khác ở gần gửi dữ liệu qua thiết bị này. Nếu nó mất kết nối, '
+            'một thiết bị khác sẽ tự nhận thay.',
+      );
     }
-    return 'Dữ liệu của thiết bị đang được chuyển tiếp an toàn qua Hub '
-        'trong cùng mạng.';
-  }
-
-  static String _shortMac(String? value) {
-    if (value == null || value.isEmpty) return 'Đang đồng bộ';
-    final parts = value.split(':');
-    return parts.length >= 2
-        ? '••:${parts[parts.length - 2]}:${parts.last}'
-        : value;
-  }
-
-  static String _shortNetworkId(String value) {
-    if (value.length <= 8) return value;
-    return '${value.substring(0, 8)}…';
-  }
-}
-
-class _TopologyFact extends StatelessWidget {
-  const _TopologyFact({
-    required this.label,
-    required this.value,
-  });
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 132,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: context.textTheme.labelSmall?.copyWith(
-              color: context.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
+    final through = hub ?? 'thiết bị trung tâm';
+    return (
+      'Kết nối qua $through',
+      hub == null
+          ? 'Dữ liệu của thiết bị đi qua thiết bị trung tâm của nhà bạn.'
+          : 'Dữ liệu của thiết bị đi qua $hub, thiết bị trung tâm của nhà bạn.',
     );
   }
 }

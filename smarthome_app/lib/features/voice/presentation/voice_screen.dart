@@ -187,25 +187,27 @@ class _ProfileCard extends StatelessWidget {
       (
         LucideIcons.slidersHorizontal,
         profile.calibratedAt == null
-            ? 'Chưa hiệu chỉnh độ nhạy (đang dùng ngưỡng mặc định)'
-            : 'Đã hiệu chỉnh lúc ${TimeFormat.dateTime(profile.calibratedAt!)}',
+            ? 'Độ nhạy: mức chung, chưa chỉnh theo giọng bạn'
+            : 'Độ nhạy: đã chỉnh theo giọng bạn lúc ${TimeFormat.dateTime(profile.calibratedAt!)}',
       ),
       (
         LucideIcons.mic2,
-        '${profile.templates} mẫu giọng: ${profile.enrollTemplates} đăng ký · ${profile.sampleTemplates} bổ sung · '
-            '${profile.autoTemplates} tự học (tối đa ${profile.maxTemplates})',
+        'Đã nhớ ${profile.templates} mẫu giọng của bạn'
+            '${profile.autoTemplates > 0 ? ', ${profile.autoTemplates} mẫu tự học thêm khi bạn ra lệnh' : ''}',
       ),
       (
         profile.antiSpoofWeak ? LucideIcons.shieldAlert : LucideIcons.shieldCheck,
         profile.antiSpoofTraining
             ? 'Chống giả mạo: đang học lại…'
-            : 'Chống giả mạo: phiên bản ${profile.antiSpoofVersion}, đã học ${profile.spoofClips} bản phát lại'
-                '${profile.antiSpoofWeak ? ' (còn yếu, nên dạy thêm)' : ''}',
+            : profile.antiSpoofWeak
+                ? 'Chống giả mạo: còn yếu, nên dạy thêm bằng bản ghi phát lại từ loa'
+                : profile.spoofClips > 0
+                    ? 'Chống giả mạo: đang bật, đã học ${profile.spoofClips} bản ghi phát lại'
+                    : 'Chống giả mạo: đang bật',
       ),
       (
         LucideIcons.info,
-        '30 ngày qua: ${profile.acceptedRecently} lần khớp · ${profile.rejectedRecently} lần không khớp · '
-            'so khớp ${profile.thresholds.normalized ? 'có chuẩn hóa AS-norm' : 'cosine'}',
+        '30 ngày qua: nhận ra bạn ${profile.acceptedRecently} lần, từ chối ${profile.rejectedRecently} lần',
       ),
     ];
     return NeuCard(
@@ -263,7 +265,7 @@ class _Actions extends StatelessWidget {
             ProfileTile(
               icon: LucideIcons.slidersHorizontal,
               title: 'Hiệu chỉnh độ nhạy',
-              subtitle: 'Đọc 3 câu để chỉnh ngưỡng theo giọng của bạn',
+              subtitle: 'Đọc 3 câu để Ace nhận giọng bạn chính xác hơn',
               onTap: open(VoiceSessionMode.calibrate),
             ),
             ProfileTile(

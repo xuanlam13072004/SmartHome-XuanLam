@@ -20,6 +20,6 @@ abstract final class ClientInfo {
       TargetPlatform.linux => 'linux',
       TargetPlatform.fuchsia => 'unknown',
     };
-    return {'platform': platform, 'name': 'Ứng dụng SmartHome · $os'};
+    return {'platform': platform, 'name': 'Ứng dụng Ace · $os'};
   }
 }

@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons/lucide_icons.dart';
 import '../../../core/core.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../products/product_ui_registry.dart';
@@ -17,6 +18,7 @@ import '../../../core/navigation/app_routes.dart';
 import '../../sharing/presentation/sharing_screen.dart' show refreshSharingState;
 import '../../sharing/providers/sharing_providers.dart';
 import '../../rooms/presentation/room_picker_sheet.dart';
+import '../widgets/device_topology_panel.dart';
 import 'capability_actions.dart';
 
 class DeviceDetailScreen extends ConsumerWidget {
@@ -27,148 +29,175 @@ class DeviceDetailScreen extends ConsumerWidget {
 
   final String deviceMac;
 
+  /// Back to the previous screen; to Tổng quan when the page was opened
+  /// directly (a notification) and there is nothing to go back to.
+  static void _back(BuildContext context) {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go(AppRoutes.dashboard);
+    }
+  }
+
+  static AppBar _plainBar(BuildContext context) => AppBar(
+        leading: IconButton(
+          tooltip: 'Quay lại',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => _back(context),
+        ),
+        title: const Text('Thiết bị'),
+      );
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final devicesAsync = ref.watch(devicesProvider);
+    // A list loaded before stays on screen while it reloads or a reload fails.
+    final devices = devicesAsync.valueOrNull;
 
-    return devicesAsync.when(
-      loading: () => const PageScaffold(
-        appBar: null,
-        child: Center(child: CircularProgressIndicator()),
-      ),
-      error: (err, stack) => const PageScaffold(
-        appBar: null,
-        child: Center(child: Text('Không thể tải thông tin thiết bị')),
-      ),
-      data: (devices) {
-        final deviceIndex = devices.indexWhere((d) => d.mac == deviceMac);
+    if (devices == null) {
+      return PageScaffold(
+        appBar: _plainBar(context),
+        scrollable: false,
+        child: devicesAsync.hasError
+            ? Center(
+                child: EmptyState(
+                  icon: LucideIcons.wifiOff,
+                  title: 'Chưa tải được thiết bị',
+                  description: AppErrorMapper.mapError(devicesAsync.error),
+                  actionText: devicesAsync.isLoading ? 'Đang tải lại…' : 'Thử lại',
+                  onActionTap: () => ref.invalidate(devicesProvider),
+                ),
+              )
+            : const Center(child: CircularProgressIndicator()),
+      );
+    }
 
-        // Safe fallback: show error instead of crashing or wrong device
-        if (deviceIndex == -1) {
-          return PageScaffold(
-            appBar: AppBar(
-              leading: IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => context.pop(),
-              ),
-              title: const Text('Thiết bị'),
-            ),
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.device_unknown,
-                      size: 64, color: context.colorScheme.onSurfaceVariant),
-                  const SizedBox(height: AppSpacing.md),
-                  Text(
-                    'Không tìm thấy thiết bị',
-                    style: context.textTheme.titleMedium?.copyWith(
-                      color: context.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
+    final deviceIndex = devices.indexWhere((d) => d.mac == deviceMac);
 
-        final device = devices[deviceIndex];
-
-        return PageScaffold(
-          appBar: AppBar(
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_back),
-              onPressed: () => context.pop(),
-            ),
-            title: Text(device.name),
-            actions: [
-              IconButton(
-                tooltip: 'Biểu đồ hoạt động',
-                icon: const Icon(Icons.insights_rounded),
-                onPressed: () => context.push(AppRoutes.deviceStatsOf(device.mac)),
-              ),
-              PopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert),
-                onSelected: (value) {
-                  if (value == 'rename') {
-                    _showRenameDialog(context, ref, device);
-                  } else if (value == 'share') {
-                    context.push(AppRoutes.deviceMembersOf(device.mac));
-                  } else if (value == 'delete') {
-                    _showDeleteDialog(context, ref, device);
-                  } else if (value == 'leave') {
-                    _showLeaveDialog(context, ref, device);
-                  } else if (value == 'room') {
-                    moveDeviceToRoom(context, ref, device);
-                  }
-                },
-                // Only the owner renames, shares or removes a device; a member may leave it.
-                // Rooms are personal, so members arrange shared devices too.
-                itemBuilder: (context) => [
-                  const PopupMenuItem(
-                    value: 'room',
-                    child: Row(
-                      children: [
-                        Icon(Icons.meeting_room_rounded, size: 20),
-                        SizedBox(width: 8),
-                        Text('Chuyển phòng'),
-                      ],
-                    ),
-                  ),
-                  ...device.membershipRole != 'owner'
-                    ? [
-                        PopupMenuItem(
-                          value: 'leave',
-                          child: Row(
-                            children: [
-                              Icon(Icons.logout, size: 20, color: context.colorScheme.error),
-                              const SizedBox(width: 8),
-                              Text('Rời khỏi thiết bị', style: TextStyle(color: context.colorScheme.error)),
-                            ],
-                          ),
-                        ),
-                      ]
-                    : [
-                      const PopupMenuItem(
-                        value: 'rename',
-                        child: Row(
-                          children: [
-                            Icon(Icons.edit, size: 20),
-                            SizedBox(width: 8),
-                            Text('Đổi tên thiết bị'),
-                          ],
-                        ),
-                      ),
-                      const PopupMenuItem(
-                        value: 'share',
-                        child: Row(
-                          children: [
-                            Icon(Icons.group_add_outlined, size: 20),
-                            SizedBox(width: 8),
-                            Text('Chia sẻ thiết bị'),
-                          ],
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Row(
-                          children: [
-                            Icon(Icons.delete,
-                                size: 20, color: context.colorScheme.error),
-                            const SizedBox(width: 8),
-                            Text('Xóa thiết bị',
-                                style: TextStyle(color: context.colorScheme.error)),
-                          ],
-                        ),
-                      ),
-                      ],
-                ],
+    // Safe fallback: show error instead of crashing or wrong device
+    if (deviceIndex == -1) {
+      return PageScaffold(
+        appBar: _plainBar(context),
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.device_unknown,
+                  size: 64, color: context.colorScheme.onSurfaceVariant),
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                'Không tìm thấy thiết bị',
+                style: context.textTheme.titleMedium?.copyWith(
+                  color: context.colorScheme.onSurfaceVariant,
+                ),
               ),
             ],
           ),
-          scrollable: false,
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-          child: productUiRegistry.buildDetail(
+        ),
+      );
+    }
+
+    final device = devices[deviceIndex];
+
+    return PageScaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Quay lại',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => _back(context),
+        ),
+        title: Text(device.name),
+        actions: [
+          IconButton(
+            tooltip: 'Biểu đồ hoạt động',
+            icon: const Icon(Icons.insights_rounded),
+            onPressed: () => context.push(AppRoutes.deviceStatsOf(device.mac)),
+          ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            onSelected: (value) {
+              if (value == 'rename') {
+                _showRenameDialog(context, ref, device);
+              } else if (value == 'share') {
+                context.push(AppRoutes.deviceMembersOf(device.mac));
+              } else if (value == 'delete') {
+                _showDeleteDialog(context, ref, device);
+              } else if (value == 'leave') {
+                _showLeaveDialog(context, ref, device);
+              } else if (value == 'room') {
+                moveDeviceToRoom(context, ref, device);
+              }
+            },
+            // Only the owner renames, shares or removes a device; a member may leave it.
+            // Rooms are personal, so members arrange shared devices too.
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'room',
+                child: Row(
+                  children: [
+                    Icon(Icons.meeting_room_rounded, size: 20),
+                    SizedBox(width: 8),
+                    Text('Chuyển phòng'),
+                  ],
+                ),
+              ),
+              ...device.membershipRole != 'owner'
+                ? [
+                    PopupMenuItem(
+                      value: 'leave',
+                      child: Row(
+                        children: [
+                          Icon(Icons.logout, size: 20, color: context.colorScheme.error),
+                          const SizedBox(width: 8),
+                          Text('Rời khỏi thiết bị', style: TextStyle(color: context.colorScheme.error)),
+                        ],
+                      ),
+                    ),
+                  ]
+                : [
+                  const PopupMenuItem(
+                    value: 'rename',
+                    child: Row(
+                      children: [
+                        Icon(Icons.edit, size: 20),
+                        SizedBox(width: 8),
+                        Text('Đổi tên thiết bị'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'share',
+                    child: Row(
+                      children: [
+                        Icon(Icons.group_add_outlined, size: 20),
+                        SizedBox(width: 8),
+                        Text('Chia sẻ thiết bị'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Row(
+                      children: [
+                        Icon(Icons.delete,
+                            size: 20, color: context.colorScheme.error),
+                        const SizedBox(width: 8),
+                        Text('Xóa thiết bị',
+                            style: TextStyle(color: context.colorScheme.error)),
+                      ],
+                    ),
+                  ),
+                  ],
+            ],
+          ),
+        ],
+      ),
+      scrollable: false,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+      child: DeviceNames(
+        byMac: {for (final item in devices) item.mac: item.name},
+        child: Builder(
+          builder: (context) => productUiRegistry.buildDetail(
             context,
             device: device,
             onCapabilityChanged: (capability, value) =>
@@ -184,8 +213,8 @@ class DeviceDetailScreen extends ConsumerWidget {
                 ? ProductActivityPanel(device: device)
                 : null,
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 

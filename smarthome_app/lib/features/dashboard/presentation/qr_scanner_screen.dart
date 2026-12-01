@@ -8,14 +8,17 @@ import '../models/device_qr_payload.dart';
 import 'add_device_sheet.dart';
 
 class QRScannerScreen extends StatefulWidget {
-  const QRScannerScreen({super.key});
+  const QRScannerScreen({super.key, this.controller});
+
+  /// The camera; tests pass one that does not start. The screen disposes it.
+  final MobileScannerController? controller;
 
   @override
   State<QRScannerScreen> createState() => _QRScannerScreenState();
 }
 
 class _QRScannerScreenState extends State<QRScannerScreen> {
-  final MobileScannerController _scannerController = MobileScannerController();
+  late final MobileScannerController _scannerController = widget.controller ?? MobileScannerController();
   bool _isProcessing = false;
 
   @override
@@ -52,7 +55,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     // Nếu mã sai định dạng, hiển thị lỗi và cho phép quét lại
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: const Text('Mã QR không đúng định dạng thiết bị'),
+        content: const Text('Đây không phải mã QR của thiết bị'),
         backgroundColor: context.colorScheme.error,
         duration: const Duration(seconds: 2),
       ),
@@ -84,9 +87,9 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     });
   }
 
-  /// Mã ghép nối là nội dung của tem QR. Trên web, camera của máy tính không
-  /// quét được tem đang hiển thị trên chính màn hình đó, nên người dùng sao
-  /// chép mã từ Simulator rồi dán vào đây.
+  /// Mã ghép nối là nội dung của tem QR. Khi không quét được (máy không có
+  /// camera, tem đang hiện trên chính màn hình này), người dùng sao chép mã
+  /// rồi dán vào đây.
   Future<void> _openPasteCode() async {
     setState(() => _isProcessing = true);
     _scannerController.stop();
@@ -124,114 +127,211 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Stack(
+      body: LayoutBuilder(
+        builder: (context, box) {
+          // The frame is centred; the hint sits just above it and the buttons
+          // at the bottom, so they never cover each other (even at 320 px).
+          final cutOut = box.maxWidth * 0.7;
+          final cutOutTop = (box.maxHeight - cutOut) / 2;
+          return Stack(
+            children: [
+              // Camera
+              MobileScanner(
+                controller: _scannerController,
+                onDetect: _onDetect,
+                errorBuilder: (context, error, child) => const ColoredBox(color: Colors.black),
+              ),
+
+              ValueListenableBuilder<MobileScannerState>(
+                valueListenable: _scannerController,
+                builder: (context, camera, _) {
+                  final problem = camera.error;
+                  if (problem != null) {
+                    return Center(
+                      child: _CameraProblem(
+                        error: problem,
+                        onRetry: problem.errorCode == MobileScannerErrorCode.unsupported
+                            ? null
+                            : () => _scannerController.start(),
+                      ),
+                    );
+                  }
+                  return Stack(
+                    children: [
+                      // Overlay làm mờ
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: ShapeDecoration(
+                            shape: QROverlayShape(
+                              borderColor: context.colorScheme.primary,
+                              borderRadius: 12,
+                              borderLength: 40,
+                              borderWidth: 8,
+                              cutOutSize: cutOut,
+                              overlayColor: Colors.black54,
+                            ),
+                          ),
+                        ),
+                      ),
+                      // Hướng dẫn, ngay trên khung quét
+                      Positioned(
+                        left: AppSpacing.lg,
+                        right: AppSpacing.lg,
+                        bottom: box.maxHeight - cutOutTop + AppSpacing.lg,
+                        child: Text(
+                          'Hướng camera vào mã QR\ntrên thiết bị để kết nối',
+                          textAlign: TextAlign.center,
+                          style: context.textTheme.titleMedium?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w500,
+                            shadows: const [Shadow(color: Colors.black87, blurRadius: 4)],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+
+              // Nút Back & Flash
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        tooltip: 'Quay lại',
+                        icon: const Icon(Icons.arrow_back, color: Colors.white, size: 28),
+                        onPressed: () => context.pop(),
+                      ),
+                      ValueListenableBuilder<MobileScannerState>(
+                        valueListenable: _scannerController,
+                        builder: (context, camera, _) {
+                          if (!camera.isRunning || camera.torchState == TorchState.unavailable) {
+                            return const SizedBox.shrink();
+                          }
+                          final on = camera.torchState == TorchState.on;
+                          return IconButton(
+                            tooltip: on ? 'Tắt đèn' : 'Bật đèn',
+                            icon: Icon(
+                              on ? LucideIcons.flashlight : LucideIcons.flashlightOff,
+                              color: on ? Colors.yellow : Colors.white,
+                              size: 28,
+                            ),
+                            onPressed: () => _scannerController.toggleTorch(),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Nhập thủ công hoặc dán mã ghép nối
+              Positioned(
+                left: AppSpacing.md,
+                right: AppSpacing.md,
+                bottom: 0,
+                child: SafeArea(
+                  top: false,
+                  minimum: const EdgeInsets.only(bottom: AppSpacing.lg),
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      TextButton.icon(
+                        onPressed: _openManualEntry,
+                        icon: const Icon(LucideIcons.keyboard, color: Colors.white),
+                        label: const Text(
+                          'Nhập mã thủ công',
+                          style: TextStyle(color: Colors.white, fontSize: 16),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: _openPasteCode,
+                        icon: const Icon(LucideIcons.clipboard, color: Colors.white),
+                        label: const Text(
+                          'Dán mã ghép nối',
+                          style: TextStyle(color: Colors.white, fontSize: 16),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// The camera cannot be used: why, in the user's words, and what to do
+/// instead (the buttons below still work).
+class _CameraProblem extends StatelessWidget {
+  const _CameraProblem({required this.error, this.onRetry});
+
+  final MobileScannerException error;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final (title, message) = switch (error.errorCode) {
+      MobileScannerErrorCode.permissionDenied => (
+          'Ace chưa được dùng camera',
+          'Hãy cho phép Ace dùng camera trong phần Cài đặt của điện thoại rồi bấm Thử lại. '
+              'Bạn cũng có thể nhập hoặc dán mã ghép nối ở bên dưới.',
+        ),
+      MobileScannerErrorCode.unsupported => (
+          'Máy này không có camera để quét',
+          'Hãy nhập hoặc dán mã ghép nối ở bên dưới.',
+        ),
+      _ => (
+          'Chưa mở được camera',
+          'Hãy thử lại, hoặc nhập hay dán mã ghép nối ở bên dưới.',
+        ),
+    };
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.xl, 80, AppSpacing.xl, 140),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          // Camera
-          MobileScanner(
-            controller: _scannerController,
-            onDetect: _onDetect,
-          ),
-
-          // Overlay làm mờ
           Container(
-            decoration: ShapeDecoration(
-              shape: QROverlayShape(
-                borderColor: context.colorScheme.primary,
-                borderRadius: 12,
-                borderLength: 40,
-                borderWidth: 8,
-                cutOutSize: MediaQuery.of(context).size.width * 0.7,
-                overlayColor: Colors.black54,
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(LucideIcons.cameraOff, color: Colors.white, size: 32),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: context.textTheme.titleLarge?.copyWith(color: Colors.white, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: context.textTheme.bodyMedium?.copyWith(color: Colors.white.withValues(alpha: 0.85), height: 1.4),
+          ),
+          if (onRetry != null) ...[
+            const SizedBox(height: AppSpacing.lg),
+            OutlinedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(LucideIcons.refreshCw, size: 18),
+              label: const Text('Thử lại'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: const BorderSide(color: Colors.white70),
               ),
             ),
-          ),
-
-          // Nút Back & Flash
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.md),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.arrow_back,
-                        color: Colors.white, size: 28),
-                    onPressed: () => context.pop(),
-                  ),
-                  IconButton(
-                    icon: ValueListenableBuilder(
-                      valueListenable: _scannerController,
-                      builder: (context, state, child) {
-                        switch (state.torchState) {
-                          case TorchState.on:
-                            return const Icon(LucideIcons.flashlight,
-                                color: Colors.yellow, size: 28);
-                          case TorchState.off:
-                          case TorchState.auto:
-                          case TorchState.unavailable:
-                            return const Icon(LucideIcons.flashlightOff,
-                                color: Colors.white, size: 28);
-                        }
-                      },
-                    ),
-                    onPressed: () => _scannerController.toggleTorch(),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // Hướng dẫn
-          Positioned(
-            bottom: 120,
-            left: 0,
-            right: 0,
-            child: Center(
-              child: Text(
-                'Hướng camera vào mã QR\ntrên thiết bị để kết nối',
-                textAlign: TextAlign.center,
-                style: context.textTheme.titleMedium?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w500,
-                    shadows: [
-                      const Shadow(
-                        color: Colors.black87,
-                        blurRadius: 4,
-                      )
-                    ]),
-              ),
-            ),
-          ),
-
-          // Nhập thủ công hoặc dán mã ghép nối
-          Positioned(
-            bottom: 32,
-            left: AppSpacing.md,
-            right: AppSpacing.md,
-            child: Wrap(
-              alignment: WrapAlignment.center,
-              spacing: AppSpacing.sm,
-              runSpacing: AppSpacing.xs,
-              children: [
-                TextButton.icon(
-                  onPressed: _openManualEntry,
-                  icon: const Icon(LucideIcons.keyboard, color: Colors.white),
-                  label: const Text(
-                    'Nhập mã thủ công',
-                    style: TextStyle(color: Colors.white, fontSize: 16),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: _openPasteCode,
-                  icon: const Icon(LucideIcons.clipboard, color: Colors.white),
-                  label: const Text(
-                    'Dán mã ghép nối',
-                    style: TextStyle(color: Colors.white, fontSize: 16),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          ],
         ],
       ),
     );
@@ -269,8 +369,7 @@ class _PasteCodeDialogState extends State<_PasteCodeDialog> {
       setState(() => _error = null);
     } catch (_) {
       if (!mounted) return;
-      setState(() =>
-          _error = 'Trình duyệt chặn đọc bộ nhớ tạm, hãy nhấn Ctrl+V vào ô');
+      setState(() => _error = 'Chưa đọc được bộ nhớ tạm. Hãy dán thẳng vào ô.');
     }
   }
 
@@ -278,7 +377,7 @@ class _PasteCodeDialogState extends State<_PasteCodeDialog> {
     try {
       Navigator.of(context).pop(DeviceQrPayload.parse(_controller.text.trim()));
     } catch (_) {
-      setState(() => _error = 'Mã ghép nối không đúng định dạng thiết bị');
+      setState(() => _error = 'Đây không phải mã ghép nối của thiết bị. Hãy sao chép lại mã trên tem.');
     }
   }
 
@@ -293,8 +392,8 @@ class _PasteCodeDialogState extends State<_PasteCodeDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Sao chép mã trên tem thiết bị (trong Simulator: Tem QR → '
-              'Sao chép mã ghép nối) rồi dán vào đây.',
+              'Mã ghép nối là nội dung của tem QR trên thiết bị. '
+              'Sao chép mã đó rồi dán vào ô dưới đây.',
               style: context.textTheme.bodyMedium?.copyWith(
                 color: context.colorScheme.onSurfaceVariant,
               ),
@@ -311,7 +410,7 @@ class _PasteCodeDialogState extends State<_PasteCodeDialog> {
                 if (_error != null) setState(() => _error = null);
               },
               decoration: InputDecoration(
-                hintText: '{"type":"smarthome-device","version":1,…}',
+                hintText: 'Dán mã ghép nối vào đây',
                 errorText: _error,
                 errorMaxLines: 2,
                 border: const OutlineInputBorder(),
