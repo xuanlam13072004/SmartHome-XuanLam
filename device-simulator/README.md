@@ -88,6 +88,19 @@ it cannot clean are listed with the reason; the others are not held up.
 Data is kept in Docker named volumes (`simulator_mongodb_data`,
 `simulator_media`), inside Docker Desktop's disk image.
 
+## Tests
+
+```powershell
+cd device-simulator\backend
+npm install   # once
+npm test
+```
+
+No `.env` is needed: `test/setup-env.ts` (loaded first by `npm test`) gives
+every required setting a test value whose addresses are closed local ports, so
+no test can reach the system, the broker or a MongoDB. A value already set in
+the environment wins.
+
 ## Environment model, virtual sensors and scenarios
 
 Readings are not random. Each virtual device lives in an environment model:

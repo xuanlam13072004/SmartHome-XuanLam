@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-12-01 chiều (mục đầu: đợt sửa 3 sau rà soát — chữ và giao diện cho người dùng cuối: màn quét QR, thêm thiết bị, Giọng nói, mạng Hub–Node bằng lời dễ hiểu, trang thiết bị có nút quay lại, bỏ màn /init; tiếp theo: đợt sửa 2 — trạng thái thiết bị không bị ghi đè, lệnh lỗi chỉ hoàn lại đúng giá trị đó, tự kết nối lại khi quay về app, báo cháy/gas/khói toàn màn hình; tiếp theo: đợt sửa 1 — mở app khi mất mạng, Thử lại ở Tổng quan, lời báo lỗi, biểu tượng app quả cầu Ace và màn hình lúc mở không còn trắng; tiếp theo: sửa nút Đăng xuất, màn chờ/đăng nhập/đăng ký mới có Ace, "cần chú ý" nói rõ thiết bị và Ace trả lời khớp; tiếp theo: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-12-01 chiều (mục đầu: đợt sửa 4 sau rà soát — Trợ giúp đủ mọi tính năng, test Simulator chạy không cần .env; tiếp theo: đợt sửa 3 — chữ và giao diện cho người dùng cuối: màn quét QR, thêm thiết bị, Giọng nói, mạng Hub–Node bằng lời dễ hiểu, trang thiết bị có nút quay lại, bỏ màn /init; tiếp theo: đợt sửa 2 — trạng thái thiết bị không bị ghi đè, lệnh lỗi chỉ hoàn lại đúng giá trị đó, tự kết nối lại khi quay về app, báo cháy/gas/khói toàn màn hình; tiếp theo: đợt sửa 1 — mở app khi mất mạng, Thử lại ở Tổng quan, lời báo lỗi, biểu tượng app quả cầu Ace và màn hình lúc mở không còn trắng; tiếp theo: sửa nút Đăng xuất, màn chờ/đăng nhập/đăng ký mới có Ace, "cần chú ý" nói rõ thiết bị và Ace trả lời khớp; tiếp theo: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -13,6 +13,25 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 5. Khi test simulator, dùng DB/test data được giới hạn rõ ràng; không để lại user, device, file video hoặc dữ liệu rác trong hệ thống người dùng.
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
+
+## Thay đổi ngày 2026-12-01 (chiều): đợt sửa 4 sau rà soát app (đợt cuối)
+
+Đợt 4 = mục 20, 23. Cả 23 việc của báo cáo rà soát đã xong.
+
+- **Trợ giúp đủ mọi tính năng** (mục 20, `help_topics.dart`): thêm hướng dẫn Xếp thiết bị
+  theo phòng, Tạo và chạy kịch bản, Tự động hóa, Mở cửa từ xa bằng mã PIN, Trò chuyện với
+  trợ lý Ace, Đăng ký giọng nói, Gói dịch vụ; "Thêm thiết bị mới" dùng tên nút và ô mới
+  ("+ Thêm", "Mã thiết bị", "Mã bảo mật", "Kết nối"). Mỗi bước khớp tên nút, menu và quy tắc
+  hiện có (PIN 6 số, sai 3 lần khóa 30 giây, tự khóa lại sau 30 giây; giọng nói khóa 15
+  phút sau 5 lần bị từ chối; QR thanh toán 15 phút, nhắc trước 3 và 1 ngày). Đổi giao diện
+  hay quy tắc thì sửa hướng dẫn cùng lúc. Test `test/help_topics_test.dart` (đủ chủ đề,
+  không có chữ dành cho lập trình viên).
+- **Test Simulator chạy không cần `.env`** (mục 23): `device-simulator/backend/test/setup-env.ts`
+  được nạp trước mọi tệp test (`"test": "tsx --import ./test/setup-env.ts --test …"`), cho
+  mỗi biến bắt buộc của `src/config/env.ts` một giá trị thử trỏ vào cổng đóng trên máy
+  (không test nào chạm hệ thống thật). Giá trị đã có trong biến môi trường được giữ. Kết
+  quả: 186/186 (trước đây 108/126 vì 18 tệp dừng ngay lúc nạp cấu hình). README của
+  Simulator có mục "Tests".
 
 ## Thay đổi ngày 2026-12-01 (chiều): đợt sửa 3 sau rà soát app
 

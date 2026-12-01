@@ -7,7 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "tsx --test test/*.test.ts",
+    "test": "tsx --import ./test/setup-env.ts --test test/*.test.ts",
     "check": "npm run test && npm run build"
   },
   "keywords": [
