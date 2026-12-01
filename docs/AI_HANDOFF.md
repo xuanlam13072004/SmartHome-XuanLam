@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-12-01 sáng (mục đầu: sửa nút Đăng xuất, màn chờ/đăng nhập/đăng ký mới có Ace; tiếp theo: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-12-01 sáng (mục đầu: sửa nút Đăng xuất, màn chờ/đăng nhập/đăng ký mới có Ace, "cần chú ý" nói rõ thiết bị và Ace trả lời khớp; tiếp theo: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -37,6 +37,18 @@ Không được giả định dịch vụ Docker hiện đang chạy hoặc imag
   Chưa có "Quên mật khẩu" (máy chủ chưa có chức năng này).
 - Test: `test/auth_screens_test.dart` (3 bề rộng × sáng/tối, Ace nhìn/nhắm/hé, lỗi máy
   chủ, đăng ký rồi quay về, màn chờ có/không chuyển động). flutter analyze sạch, 123/123 test.
+- **"Cần chú ý" nói rõ và Ace trả lời khớp**: trước đây thẻ nhà và nút ở màn chào Ace
+  chỉ ghi "1 thiết bị cần chú ý"; bấm vào thì Ace (chỉ thấy trạng thái thô) lúc nói bình
+  thường, lúc trả câu "chưa chắc bạn muốn làm gì" (nó định tự khóa cửa, máy chủ chặn vì
+  người dùng chỉ hỏi). Giờ một thiết bị thì ghi "Đã mở khóa · Virtual Device 14-2"
+  (`HomeSummary.firstAttention`, `ProductCardData.concern` cho "Bể đã cạn", "Cảnh báo
+  sớm"); máy chủ gắn `alarm`/`attention` kèm lý do vào từng thiết bị trong dữ liệu nhà
+  (`api-gateway/src/modules/assistant/attention.ts`, cùng quy tắc với thẻ thiết bị của
+  app: cửa chưa khóa/khóa lỗi, bếp cảnh báo/cảm biến lỗi/còi kêu, bể cạn, camera mất
+  hình; thiết bị mất kết nối để riêng) và prompt dặn kể đúng các thiết bị đó, chỉ gợi ý,
+  không tự làm. Đổi quy tắc ở một bên thì đổi cả bên kia. Câu thử 175–178 (178 câu); test
+  `test/assistant-attention.test.ts`, `smarthome_app/test/home_attention_test.dart`;
+  flutter 126/126 test. Chạy lại `npm run assistant:eval -- --only 175,176,177,178`.
 
 ## Thay đổi ngày 2026-11-30 (khuya): app và trợ lý tên Ace
 

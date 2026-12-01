@@ -22,6 +22,7 @@ class HomeSummary {
     required this.attention,
     required this.hubs,
     this.firstAlarm,
+    this.firstAttention,
   });
 
   factory HomeSummary.of(List<DeviceModel> devices) {
@@ -30,6 +31,7 @@ class HomeSummary {
     var alarms = 0;
     var attention = 0;
     String? firstAlarm;
+    String? firstAttention;
     for (final device in devices) {
       if (device.status == DeviceStatus.offline) {
         offline++;
@@ -43,6 +45,7 @@ class HomeSummary {
         firstAlarm ??= '${data.status} · ${device.name}';
       } else if (data.tone == ProductTone.attention) {
         attention++;
+        firstAttention ??= '${data.concern ?? data.status} · ${device.name}';
       }
     }
     return HomeSummary(
@@ -53,6 +56,7 @@ class HomeSummary {
       attention: attention,
       hubs: devices.where((device) => device.topology?.isHub == true).length,
       firstAlarm: firstAlarm,
+      firstAttention: firstAttention,
     );
   }
 
@@ -66,11 +70,15 @@ class HomeSummary {
   /// "Phát hiện lửa · Bếp" for the first device in alarm.
   final String? firstAlarm;
 
+  /// "Đã mở khóa · Cửa chính" for the first device worth a look (what its
+  /// card says, or why it asks for a look: "Bể đã cạn · Tưới vườn").
+  final String? firstAttention;
+
   /// The sentence on the home card.
   String get headline {
     if (total == 0) return 'Chưa có thiết bị';
     if (alarms > 0) return alarms == 1 ? firstAlarm! : '$alarms thiết bị đang báo động';
-    if (attention > 0) return '$attention thiết bị cần chú ý';
+    if (attention > 0) return attention == 1 ? firstAttention ?? '1 thiết bị cần chú ý' : '$attention thiết bị cần chú ý';
     if (offline > 0) return '$offline thiết bị mất kết nối';
     return 'Mọi thứ đều ổn';
   }

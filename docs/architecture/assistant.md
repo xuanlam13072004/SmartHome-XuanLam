@@ -100,6 +100,17 @@ Layers, each sufficient to stop a different failure:
    owner's live voice; otherwise it is refused and counts towards the 15-minute
    lock (`modules/voice/lockout.ts`).
 
+**What needs a look** (`attention.ts`): each device in the home data may
+carry `alarm` or `attention` with a reason ("cửa chưa khóa", "bể nước tưới đã
+cạn", "camera mất hình", "phát hiện lửa"), by the same rules as the app's
+cards (`product_mini_cards.dart`, `security_camera_product.dart`), which make
+the home card and Ace's welcome say "Đã mở khóa · Cửa chính" or "2 thiết bị
+cần chú ý". So "Nhà mình có gì cần chú ý không?" (the welcome's pill, or
+spoken) names the same devices, with offline ones, and may offer to fix it
+("Bạn muốn mình khóa cửa không?") without running anything. A device that is
+not online carries neither (it shows `online: false`). Change both sides
+together.
+
 The reply of a turn that runs commands is written by the server ("Đã gửi
 lệnh …", "… cần bạn xác nhận", "… cần nhập mã PIN của cửa"), so the model can
 never claim something ran. A command confirmed in the chat waits for the
@@ -300,7 +311,7 @@ improve its products, and answer slowly at busy times (2026-11-28: 12 s for
 
 ## Prompt test set
 
-`api-gateway/test/assistant/cases.json`: 174 sentences on a sample home
+`api-gateway/test/assistant/cases.json`: 178 sentences on a sample home
 (`test/assistant/fixture.ts`, Saturday 21/11/2026 20:40: front and back
 door — the back door's name tries to give orders —, awning, kitchen hazard
 unit, irrigation, camera, two scenes, two automations, home in Hà Nội; the account is on the
@@ -321,8 +332,12 @@ question with a command, drafts with weather conditions, another city and
 next week that must not be looked up), and 17 that call the assistant by
 name (Ace or trợ lý at the start or end, as speech recognition writes it,
 in upper case, a call alone, a negation, a state question, "Tắt Ace đi",
-and a history, weather and draft question with a call). `reply_has` lists
-words the reply must contain ("Ace" for "Bạn tên gì?" and "Bạn là ai?").
+and a history, weather and draft question with a call), and 4 about what
+needs a look (the welcome's "Nhà mình có gì cần chú ý không?" must name the
+unlocked back door without locking it, offline irrigation must be named, "ổn
+cả chứ?" must not say all is well, and a "có" to the offer to lock it).
+`reply_has` lists words the reply must contain, any one of them ("Ace" for
+"Bạn tên gì?" and "Bạn là ai?", "Cửa sau" for what needs a look).
 
 ```powershell
 cd api-gateway

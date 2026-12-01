@@ -32,6 +32,7 @@ class ProductCardData {
     required this.status,
     required this.tone,
     required this.facts,
+    this.concern,
   });
 
   /// The Product's little world; its type also picks the card colour.
@@ -42,6 +43,12 @@ class ProductCardData {
   final String eyebrow;
   final String status;
   final ProductTone tone;
+
+  /// Why it asks for a look when [status] does not say it ("Bể đã cạn"
+  /// while the garden rests). Tổng quan and Ace's welcome show this (else
+  /// the state) with the device: "Bể đã cạn · Tưới vườn". The assistant is
+  /// told the same (api-gateway `modules/assistant/attention.ts`).
+  final String? concern;
 
   /// Up to two short facts ("Gas 23%", "30°C"), the one that matters more
   /// first: a narrow card shows only that one.

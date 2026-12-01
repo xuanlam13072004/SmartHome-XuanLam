@@ -178,6 +178,8 @@ ProductCardData hazardCardData(DeviceModel device) {
       gas is num ? 'Gas ${gas.round()}%' : 'Gas —',
       if (temperature is num) '${temperature.round()}°C',
     ],
+    // "Cần chú ý" is the card's state; the home says what for.
+    concern: !danger && risk == 'warning' ? 'Cảnh báo sớm' : null,
   );
 }
 
@@ -222,5 +224,6 @@ ProductCardData irrigationCardData(DeviceModel device) {
             ? ProductTone.active
             : ProductTone.calm,
     facts: lowWater ? [water, soil] : [soil, water],
+    concern: empty ? 'Bể đã cạn' : null,
   );
 }

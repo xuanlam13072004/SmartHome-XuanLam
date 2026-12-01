@@ -8,6 +8,7 @@ import { instanceLabel, isProtectedOperation, mayRun, operationLabel, sceneActio
 import { devicePinRequirement } from '../device/devicePin';
 import { belowPlan } from '../payments/service';
 import { listScenes } from '../scenes/service';
+import { deviceConcern } from './attention';
 import { HISTORY_DAYS, isoDay, UNIT_LABELS } from './history';
 import { TEMPERATURE_RANGE, WEATHER_CONDITIONS } from '../weather/forecast';
 import { homeLocation, weatherEnabled } from '../weather/service';
@@ -350,10 +351,13 @@ export function buildHomeContext(input: {
             };
             history.push(entry);
         }
+        // "alarm"/"attention": what the app's cards flag (attention.ts).
+        const concern = product ? deviceConcern(product, shadow) : null;
         return {
             name: device.name,
             room,
             online: shadow ? shadow.is_online === true : null,
+            ...(concern ? { [concern.level]: concern.reason } : {}),
             ...(Object.keys(state).length ? { state } : {}),
             ...(deviceActions.length ? { actions: deviceActions } : {}),
             automation: {
