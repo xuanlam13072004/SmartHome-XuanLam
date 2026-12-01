@@ -303,7 +303,7 @@ class DeviceDetailScreen extends ConsumerWidget {
               } catch (e) {
                 if (pageContext.mounted) {
                   messenger.showSnackBar(
-                    SnackBar(content: Text('Lỗi: $e')),
+                    SnackBar(content: Text('Chưa xóa được thiết bị: ${AppErrorMapper.mapError(e)}')),
                   );
                 }
               }

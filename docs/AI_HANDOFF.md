@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-12-01 sáng (mục đầu: sửa nút Đăng xuất, màn chờ/đăng nhập/đăng ký mới có Ace, "cần chú ý" nói rõ thiết bị và Ace trả lời khớp; tiếp theo: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-12-01 chiều (mục đầu: đợt sửa 1 sau rà soát — mở app khi mất mạng, Thử lại ở Tổng quan, lời báo lỗi, biểu tượng app quả cầu Ace và màn hình lúc mở không còn trắng; tiếp theo: sửa nút Đăng xuất, màn chờ/đăng nhập/đăng ký mới có Ace, "cần chú ý" nói rõ thiết bị và Ace trả lời khớp; tiếp theo: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -13,6 +13,43 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 5. Khi test simulator, dùng DB/test data được giới hạn rõ ràng; không để lại user, device, file video hoặc dữ liệu rác trong hệ thống người dùng.
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
+
+## Thay đổi ngày 2026-12-01 (chiều): đợt sửa 1 sau rà soát app
+
+Báo cáo rà soát (23 việc, 4 đợt) là tài liệu "Rà soát app Ace trước khi hoàn thiện" của
+người dùng. Đợt 1 = mục 1, 2, 3, 8, 9, 11 (+ 15 làm luôn vì cùng tệp):
+
+- **Mở app khi mất mạng / máy chủ tắt không còn về màn đăng nhập** (mục 1). Trước đây
+  access token (15 phút) hết hạn mà không gia hạn được thì `checkAuth` coi như chưa đăng
+  nhập. Giờ `IAuthRepository.hasSession()` (còn refresh token + session id) → vẫn
+  `authenticated`; Tổng quan báo "Mất kết nối" và tự tải lại khi kết nối trực tiếp đăng
+  nhập lại. Chỉ khi máy chủ trả 401 (phiên đã kết thúc) mới về đăng nhập.
+- **Tổng quan không còn kẹt khi tải thiết bị lỗi** (mục 2): khối lỗi dùng `EmptyState`
+  có "Thử lại" và lý do (bộ dịch lỗi); kéo xuống để tải lại (thiết bị + phòng);
+  `Devices._handleInitialState` tự `invalidateSelf()` khi danh sách đang lỗi và kết nối
+  trực tiếp vừa vào lại (máy chủ trả lời được).
+- **Lời báo lỗi** (mục 3, 9, 15): `AppErrorMapper` không bao giờ hiện mã ("Lỗi: CODE") hay
+  câu tiếng Anh: mã chưa biết → lời tiếng Việt của máy chủ nếu có (giọng nói, trợ lý, thanh
+  toán, thông báo đẩy) → câu theo HTTP status → `AppErrorMapper.generic`;
+  `messageForCode` mã lạ → `genericReason`. Thêm ~18 mã (chia sẻ thiết bị, lịch sử,
+  vùng thời tiết…), bỏ chữ "token", "Product", "tài nguyên", "cấu hình". Ngoại lệ chỉ
+  hiện chữ khi là tiếng Việt viết cho người dùng.
+- **Xóa thiết bị lỗi** (mục 8): "Chưa xóa được thiết bị: <lý do tiếng Việt>".
+- **Biểu tượng app và màn hình lúc mở** (mục 11; người dùng chọn mẫu B "quả cầu trên nền
+  sáng" ở canvas "Màn chờ và đăng nhập Ace"). Thay biểu tượng Flutter mặc định:
+  - Android: biểu tượng thích ứng `mipmap-anydpi-v26/ic_launcher.xml` = nền
+    `drawable/ic_launcher_background.xml` (gradient #FAFBFD→#E6E9F0) + quả cầu
+    `mipmap-*/ic_launcher_foreground.png`; `mipmap-*/ic_launcher.png` bo góc cho Android < 8.
+  - iOS `AppIcon.appiconset` (ảnh vuông kín, iOS tự bo góc); web `favicon.png`,
+    `icons/Icon-*.png`, `manifest.json` màu #EEF0F5; Windows `runner/resources/app_icon.ico`.
+  - Màn hình hệ thống hiện trước màn chờ Flutter không còn trắng: Android
+    `@color/launch_background` = #EEF0F5 (`values/colors.xml`), tối #1E2028
+    (`values-night/colors.xml`); Android 12+ thêm `windowSplashScreenBackground`
+    (`values-v31`, `values-night-v31`). iOS `LaunchScreen.storyboard` nền #EEF0F5 (chỉ màu sáng).
+  - Ảnh được dựng từ đúng CSS quả cầu của canvas (Playwright, script không nằm trong repo).
+    Đổi biểu tượng cần `flutter clean` rồi chạy lại mới thấy.
+- Test: `test/offline_start_test.dart` (mở app mất mạng/401/gia hạn/chưa đăng nhập, Thử lại
+  ở Tổng quan, lời báo lỗi).
 
 ## Thay đổi ngày 2026-12-01 (sáng): nút Đăng xuất, màn chờ, đăng nhập, đăng ký
 

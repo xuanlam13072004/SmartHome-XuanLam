@@ -61,15 +61,21 @@ class AuthController extends _$AuthController {
     ref.invalidate(realtimeRepositoryProvider);
   }
 
+  /// Opening the app: signed in when a session is kept, even when the server
+  /// cannot be reached right now (no network, the home server off). The app
+  /// then shows "Mất kết nối" and loads once the connection is back; only a
+  /// session the server ended leads to sign-in. Before, opening the app
+  /// offline more than 15 minutes after its last use (the access token had
+  /// expired) went to sign-in although nothing had signed the user out.
   Future<void> checkAuth() async {
     state = AuthState.checking;
-    // Use getValidToken which checks expiry and auto-refreshes if needed
-    final token = await ref.read(authRepositoryProvider).getValidToken();
-    if (token != null) {
-      state = AuthState.authenticated;
-    } else {
-      state = AuthState.unauthenticated;
-    }
+    final repository = ref.read(authRepositoryProvider);
+    // Renews the access token when it has expired; a session the server ended
+    // is forgotten on the way (no session is kept after that).
+    final token = await repository.getValidToken();
+    state = token != null || await repository.hasSession()
+        ? AuthState.authenticated
+        : AuthState.unauthenticated;
   }
 
   Future<void> login(String email, String password) async {

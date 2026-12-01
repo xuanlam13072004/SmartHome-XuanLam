@@ -24,6 +24,9 @@ class _SilentServer implements IAuthRepository {
   Future<String?> getValidToken() async => 'token';
 
   @override
+  Future<bool> hasSession() async => !cleared;
+
+  @override
   Future<String?> getToken() async => 'token';
 
   @override

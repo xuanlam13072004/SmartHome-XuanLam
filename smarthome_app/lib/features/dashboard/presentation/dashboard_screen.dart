@@ -7,6 +7,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 
 import '../../../core/core.dart';
 import '../../../core/network/websocket_client.dart';
+import '../../../core/utils/app_error_mapper.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../../domain/models/device_model.dart';
 import '../../products/product_ui_registry.dart';
@@ -67,134 +68,135 @@ class DashboardScreen extends ConsumerWidget {
         // behind the floating tab bar.
         child: SafeArea(
           bottom: false,
-          child: CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, AppSpacing.smMd, AppSpacing.md, AppSpacing.smMd),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _greeting(),
-                          style: context.textTheme.titleSmall?.copyWith(
-                            fontSize: 15,
-                            color: context.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      const _ConnectionChip(),
-                    ],
-                  ),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-                  child: HomeHeroCard(devices: allDevices),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: _DevicesHeader(
-                  count: allDevices?.length,
-                  onAdd: () => _addDevice(context),
-                ),
-              ),
-              if (showRooms)
+          // Pull down to load the devices and rooms again.
+          child: RefreshIndicator(
+            onRefresh: () async {
+              ref.invalidate(roomsProvider);
+              ref.invalidate(devicesProvider);
+              try {
+                await ref.read(devicesProvider.future);
+              } catch (_) {
+                // The list shows why, with "Thử lại".
+              }
+            },
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
                 SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: 48,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md,
-                        vertical: AppSpacing.xs,
-                      ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, AppSpacing.smMd, AppSpacing.md, AppSpacing.smMd),
+                    child: Row(
                       children: [
-                        for (final chip in [
-                          (null, 'Tất cả'),
-                          for (final room in rooms)
-                            (room.id, '${room.name} · ${groups.of(room.id).length}'),
-                          if (groups.unassigned.isNotEmpty)
-                            (_unassignedFilter, 'Chưa xếp phòng · ${groups.unassigned.length}'),
-                        ])
-                          Padding(
-                            padding: const EdgeInsets.only(right: AppSpacing.sm),
-                            child: NeuChip(
-                              label: chip.$2,
-                              isSelected: filter == chip.$1,
-                              onSelected: (_) => ref
-                                  .read(_roomFilterProvider.notifier)
-                                  .state = chip.$1,
+                        Expanded(
+                          child: Text(
+                            _greeting(),
+                            style: context.textTheme.titleSmall?.copyWith(
+                              fontSize: 15,
+                              color: context.colorScheme.onSurfaceVariant,
                             ),
                           ),
+                        ),
+                        const _ConnectionChip(),
                       ],
                     ),
                   ),
                 ),
-              if (showRooms)
-                const SliverToBoxAdapter(
-                  child: SizedBox(height: AppSpacing.smMd),
-                ),
-              devicesAsync.when(
-                loading: () => const SliverToBoxAdapter(
+                SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.all(AppSpacing.xl),
-                    child: Center(child: CircularProgressIndicator()),
+                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                    child: HomeHeroCard(devices: allDevices),
                   ),
                 ),
-                error: (err, stack) => SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppSpacing.xl),
-                    child: Column(
-                      children: [
-                        Icon(LucideIcons.alertTriangle, size: 48, color: context.colorScheme.error),
-                        const SizedBox(height: AppSpacing.md),
-                        Text(
-                          'Không thể tải danh sách thiết bị',
-                          textAlign: TextAlign.center,
-                          style: context.textTheme.bodyLarge?.copyWith(color: context.colorScheme.error),
-                        ),
-                        const SizedBox(height: AppSpacing.sm),
-                        Text(
-                          'Kiểm tra kết nối mạng và thử lại',
-                          textAlign: TextAlign.center,
-                          style: context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
+                SliverToBoxAdapter(
+                  child: _DevicesHeader(
+                    count: allDevices?.length,
+                    onAdd: () => _addDevice(context),
                   ),
                 ),
-                data: (all) {
-                  if (all.isEmpty) {
-                    return SliverToBoxAdapter(
-                      child: _EmptyDevices(onAdd: () => _addDevice(context)),
-                    );
-                  }
-                  final devices = visible(all);
-                  if (devices.isEmpty) {
-                    return SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.all(AppSpacing.xl),
-                        child: Text(
-                          'Phòng này chưa có thiết bị nào',
-                          textAlign: TextAlign.center,
-                          style: context.textTheme.bodyMedium?.copyWith(color: context.colorScheme.onSurfaceVariant),
+                if (showRooms)
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 48,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                          vertical: AppSpacing.xs,
                         ),
+                        children: [
+                          for (final chip in [
+                            (null, 'Tất cả'),
+                            for (final room in rooms)
+                              (room.id, '${room.name} · ${groups.of(room.id).length}'),
+                            if (groups.unassigned.isNotEmpty)
+                              (_unassignedFilter, 'Chưa xếp phòng · ${groups.unassigned.length}'),
+                          ])
+                            Padding(
+                              padding: const EdgeInsets.only(right: AppSpacing.sm),
+                              child: NeuChip(
+                                label: chip.$2,
+                                isSelected: filter == chip.$1,
+                                onSelected: (_) => ref
+                                    .read(_roomFilterProvider.notifier)
+                                    .state = chip.$1,
+                              ),
+                            ),
+                        ],
                       ),
-                    );
-                  }
-                  return _DeviceGrid(devices: devices, filter: filter);
-                },
-              ),
-              // Lets the last cards scroll clear of the floating tab bar: in the
-              // tabs the bottom padding is the bar's height (Scaffold.extendBody).
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: MediaQuery.paddingOf(context).bottom + AppSpacing.md,
+                    ),
+                  ),
+                if (showRooms)
+                  const SliverToBoxAdapter(
+                    child: SizedBox(height: AppSpacing.smMd),
+                  ),
+                devicesAsync.when(
+                  loading: () => const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.all(AppSpacing.xl),
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
+                  ),
+                  // Also loads again by itself once the connection is back.
+                  error: (err, stack) => SliverToBoxAdapter(
+                    child: EmptyState(
+                      icon: LucideIcons.wifiOff,
+                      title: 'Chưa tải được danh sách thiết bị',
+                      description: AppErrorMapper.mapError(err),
+                      actionText: devicesAsync.isLoading ? 'Đang tải lại…' : 'Thử lại',
+                      onActionTap: () => ref.invalidate(devicesProvider),
+                    ),
+                  ),
+                  data: (all) {
+                    if (all.isEmpty) {
+                      return SliverToBoxAdapter(
+                        child: _EmptyDevices(onAdd: () => _addDevice(context)),
+                      );
+                    }
+                    final devices = visible(all);
+                    if (devices.isEmpty) {
+                      return SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppSpacing.xl),
+                          child: Text(
+                            'Phòng này chưa có thiết bị nào',
+                            textAlign: TextAlign.center,
+                            style: context.textTheme.bodyMedium?.copyWith(color: context.colorScheme.onSurfaceVariant),
+                          ),
+                        ),
+                      );
+                    }
+                    return _DeviceGrid(devices: devices, filter: filter);
+                  },
                 ),
-              ),
-            ],
+                // Lets the last cards scroll clear of the floating tab bar: in the
+                // tabs the bottom padding is the bar's height (Scaffold.extendBody).
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: MediaQuery.paddingOf(context).bottom + AppSpacing.md,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

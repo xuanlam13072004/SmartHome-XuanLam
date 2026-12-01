@@ -37,6 +37,9 @@ class _Server implements IAuthRepository {
   Future<String?> getValidToken() async => null;
 
   @override
+  Future<bool> hasSession() async => false;
+
+  @override
   Future<String?> getToken() async => null;
 
   @override

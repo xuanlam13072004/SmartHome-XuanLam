@@ -13,8 +13,14 @@ abstract class IAuthRepository {
   Future<String?> getToken();
 
   /// Attempts to get a valid access token, refreshing if needed.
-  /// Returns null if refresh also fails (user must re-login).
+  /// Returns null if there is none now: no session, the server ended it, or
+  /// it could not be renewed (no network, server off); [hasSession] tells
+  /// the last case apart.
   Future<String?> getValidToken();
+
+  /// A session is kept on this phone: the server has not ended it, even if
+  /// it cannot be reached right now.
+  Future<bool> hasSession();
 
   /// Forgets the local session after the server ended it and tells the app.
   Future<void> expireSession();
@@ -90,6 +96,10 @@ class ApiAuthRepository implements IAuthRepository {
   Future<String?> getToken() async {
     return await tokenStorage.getAccessToken();
   }
+
+  @override
+  Future<bool> hasSession() async =>
+      await tokenStorage.getRefreshToken() != null && await tokenStorage.getSessionId() != null;
 
   @override
   Future<String?> getValidToken() async {

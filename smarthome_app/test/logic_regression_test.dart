@@ -692,7 +692,7 @@ void main() {
 
     expect(
       AppErrorMapper.mapError(error),
-      'Bạn không có quyền truy cập tài nguyên này',
+      'Bạn không có quyền dùng tính năng này của thiết bị',
     );
     expect(event, isA<CredentialStatusEvent>());
     expect((event as CredentialStatusEvent).payload['status'], 'applied');

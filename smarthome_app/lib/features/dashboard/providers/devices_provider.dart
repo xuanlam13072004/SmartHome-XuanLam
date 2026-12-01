@@ -73,6 +73,12 @@ class Devices extends _$Devices {
     final revision = ++_initialStateRevision;
     final currentState = state.value;
     if (currentState == null) {
+      if (state.hasError) {
+        // The list could not be loaded (offline, server off) and the live
+        // connection has just signed in again: the server answers, load it.
+        ref.invalidateSelf();
+        return;
+      }
       // REST is still loading. Keep only the newest snapshot and merge it once
       // PostgreSQL ownership/permission metadata is available.
       _pendingInitialState = event;

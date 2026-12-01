@@ -12,6 +12,9 @@ class _AuthenticatedAuthRepository implements IAuthRepository {
   Future<String?> getValidToken() async => 'widget-test-token';
 
   @override
+  Future<bool> hasSession() async => true;
+
+  @override
   Future<String?> getToken() async => 'widget-test-token';
 
   @override
