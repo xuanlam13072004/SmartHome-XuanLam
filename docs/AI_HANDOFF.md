@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-11-30 khuya (mục đầu: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-12-01 sáng (mục đầu: sửa nút Đăng xuất, màn chờ/đăng nhập/đăng ký mới có Ace; tiếp theo: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -13,6 +13,30 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 5. Khi test simulator, dùng DB/test data được giới hạn rõ ràng; không để lại user, device, file video hoặc dữ liệu rác trong hệ thống người dùng.
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
+
+## Thay đổi ngày 2026-12-01 (sáng): nút Đăng xuất, màn chờ, đăng nhập, đăng ký
+
+- **Đăng xuất không còn bị kẹt** (`auth_provider.dart` `logout()`): trước đây
+  `FirebaseMessaging.deleteToken()` không trả lời thì nút "Đăng xuất" không làm gì.
+  Giờ mỗi bước nói với Firebase/máy chủ (bỏ push token, kết thúc phiên) chỉ chờ tối
+  đa 4 giây (`AuthController.stepLimit`) và lỗi bị bỏ qua; xóa phiên trên máy và
+  chuyển về đăng nhập luôn xảy ra. Hồ sơ hiện hộp "Đang đăng xuất…" trong lúc đó.
+  Test: `test/auth_logout_test.dart`.
+- **Màn chờ, đăng nhập, đăng ký mới** theo bản phác người dùng duyệt (artifact "Màn chờ
+  và đăng nhập Ace"). Màn chờ: Ace hiện dần rồi mở mắt, chữ "Ace" và "Ngôi nhà biết
+  lắng nghe", ba chấm "Đang mở nhà của bạn…" (vẫn chờ 800 ms rồi `checkAuth()`).
+  Đăng nhập/đăng ký: ô nhập lõm mềm có nhãn, viền xanh khi đang nhập, nút hiện/ẩn mật
+  khẩu, nút chính xanh đậm `#00796B`, lỗi hiện thành dải đỏ trong trang (không còn
+  SnackBar), dải vàng khi phiên hết hạn. Ace lịch sự: nhìn xuống ô đang gõ, **nhắm mắt
+  khi gõ mật khẩu**, hé một mắt khi bấm hiện mật khẩu, suy nghĩ khi chờ máy chủ, xịu
+  xuống khi có lỗi, cười khi vào được (`AceOrb.gaze`: `AceGaze.ahead/down/closed/peeking`).
+- Kiểm tra trên máy trước khi gửi, khớp máy chủ (`auth/schemas.ts`):
+  `lib/features/auth/auth_rules.dart` (email dạng a@b.c, mật khẩu ≥ 8, tối đa 128; tên
+  ≤ 120; email ≤ 254). Đăng ký xong: báo "Tạo tài khoản xong! Mời bạn đăng nhập." và
+  quay về đăng nhập. Phần dùng chung: `lib/features/auth/widgets/auth_widgets.dart`.
+  Chưa có "Quên mật khẩu" (máy chủ chưa có chức năng này).
+- Test: `test/auth_screens_test.dart` (3 bề rộng × sáng/tối, Ace nhìn/nhắm/hé, lỗi máy
+  chủ, đăng ký rồi quay về, màn chờ có/không chuyển động). flutter analyze sạch, 123/123 test.
 
 ## Thay đổi ngày 2026-11-30 (khuya): app và trợ lý tên Ace
 

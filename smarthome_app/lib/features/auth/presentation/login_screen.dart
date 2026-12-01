@@ -1,186 +1,170 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../../core/core.dart';
-import '../../../core/utils/app_error_mapper.dart';
-import '../providers/auth_provider.dart';
+import 'package:lucide_icons/lucide_icons.dart';
 
+import '../../../core/core.dart';
+import '../../../core/navigation/app_routes.dart';
+import '../../../core/utils/app_error_mapper.dart';
+import '../../assistant/widgets/ace_orb.dart';
+import '../auth_rules.dart';
+import '../providers/auth_provider.dart';
+import '../widgets/auth_widgets.dart';
+
+/// Signing in, with Ace watching politely: it looks at the email being
+/// typed, shuts its eyes for the password, thinks while the server answers,
+/// droops at a mistake and smiles when the user is in.
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
+
+  /// Shown when the server ended the last session on this phone.
+  static const String expiredNote = 'Phiên đăng nhập đã kết thúc, có thể vì bạn đăng xuất '
+      'ở thiết bị khác hoặc vừa đổi mật khẩu. Hãy đăng nhập lại.';
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends ConsumerState<LoginScreen> {
-  final _emailController = TextEditingController();
-  final _passwordController = TextEditingController();
-  bool _isLoading = false;
-  String? _errorText;
+class _LoginScreenState extends ConsumerState<LoginScreen> with AceSorryFlash {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _emailFocus = FocusNode(debugLabel: 'email');
+  final _passwordFocus = FocusNode(debugLabel: 'password');
+  bool _busy = false;
+  bool _welcomed = false;
+  bool _hidden = true;
+  String? _error;
 
   @override
   void dispose() {
-    _emailController.dispose();
-    _passwordController.dispose();
+    _email.dispose();
+    _password.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
+  void _fail(String reason) {
+    flashSorry();
+    setState(() => _error = reason);
+  }
+
+  void _typed(String _) {
+    if (_error != null) setState(() => _error = null);
+  }
+
   Future<void> _login() async {
-    final email = _emailController.text.trim();
-    final password = _passwordController.text;
-    if (email.isEmpty || password.isEmpty) {
-      setState(() => _errorText = 'Vui lòng nhập đầy đủ thông tin');
+    if (_busy || _welcomed) return;
+    final email = _email.text.trim();
+    final password = _password.text;
+    final problem = AuthRules.signInProblem(email: email, password: password);
+    if (problem != null) {
+      _fail(problem);
       return;
     }
 
+    FocusScope.of(context).unfocus();
     setState(() {
-      _isLoading = true;
-      _errorText = null;
+      _busy = true;
+      _error = null;
     });
-
     try {
       await ref.read(authControllerProvider.notifier).login(email, password);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _errorText = AppErrorMapper.mapError(e));
+      if (mounted) setState(() => _welcomed = true);
+    } catch (error) {
+      if (mounted) _fail(AppErrorMapper.mapError(error));
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) setState(() => _busy = false);
     }
+  }
+
+  AceMood get _mood {
+    if (_welcomed) return AceMood.happy;
+    if (_busy) return AceMood.thinking;
+    if (aceSorry) return AceMood.sorry;
+    return AceMood.idle;
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: context.colorScheme.surface,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(AppSpacing.lg),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Icon(
-                  Icons.home_rounded,
-                  size: 64,
-                  color: context.colorScheme.primary,
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                Text(
-                  'Ace',
-                  style: context.textTheme.headlineLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: context.colorScheme.primary,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  'Đăng nhập để tiếp tục',
-                  style: context.textTheme.bodyMedium?.copyWith(
-                    color: context.colorScheme.onSurfaceVariant,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppSpacing.xxl),
-
-                // Shown after this device was signed out remotely.
-                if (_errorText == null &&
-                    ref.watch(authControllerProvider) == AuthState.expired) ...[
-                  Container(
-                    padding: const EdgeInsets.all(AppSpacing.sm),
-                    decoration: BoxDecoration(
-                      color: context.colorScheme.secondaryContainer,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'Phiên đăng nhập đã kết thúc (đăng xuất từ thiết bị khác hoặc '
-                      'mật khẩu đã đổi). Vui lòng đăng nhập lại.',
-                      style: TextStyle(color: context.colorScheme.onSecondaryContainer),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                ],
-
-                if (_errorText != null) ...[
-                  Container(
-                    padding: const EdgeInsets.all(AppSpacing.sm),
-                    decoration: BoxDecoration(
-                      color: context.colorScheme.errorContainer,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      _errorText!,
-                      style: TextStyle(color: context.colorScheme.onErrorContainer),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                ],
-
-                TextField(
-                  controller: _emailController,
-                  decoration: InputDecoration(
-                    labelText: 'Email',
-                    prefixIcon: const Icon(Icons.email_outlined),
-                    filled: true,
-                    fillColor: context.colorScheme.surfaceContainerHighest,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                  keyboardType: TextInputType.emailAddress,
-                  textInputAction: TextInputAction.next,
-                ),
-                const SizedBox(height: AppSpacing.md),
-
-                TextField(
-                  controller: _passwordController,
-                  decoration: InputDecoration(
-                    labelText: 'Mật khẩu',
-                    prefixIcon: const Icon(Icons.lock_outline),
-                    filled: true,
-                    fillColor: context.colorScheme.surfaceContainerHighest,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                  obscureText: true,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _login(),
-                ),
-                const SizedBox(height: AppSpacing.xl),
-
-                FilledButton(
-                  onPressed: _isLoading ? null : _login,
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  child: _isLoading
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Đăng nhập', style: TextStyle(fontSize: 16)),
-                ),
-
-                const SizedBox(height: AppSpacing.md),
-                TextButton(
-                  onPressed: () => context.push('/register'),
-                  child: const Text('Chưa có tài khoản? Đăng ký'),
-                ),
-              ],
-            ),
+    final expired = _error == null && ref.watch(authControllerProvider) == AuthState.expired;
+    return AuthPage(
+      children: [
+        AuthAce(
+          size: 96,
+          mood: _mood,
+          fields: [_emailFocus],
+          secret: _passwordFocus,
+          secretShown: !_hidden,
+        ),
+        const SizedBox(height: 28),
+        Text(
+          'Chào mừng trở lại',
+          textAlign: TextAlign.center,
+          style: context.textTheme.headlineMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.5,
+            color: AuthStyle.ink(context),
           ),
         ),
-      ),
+        const SizedBox(height: AppSpacing.sm),
+        Text(
+          'Đăng nhập để Ace chăm lo ngôi nhà của bạn',
+          textAlign: TextAlign.center,
+          style: context.textTheme.bodyLarge?.copyWith(fontSize: 15, height: 1.5, color: AuthStyle.muted(context)),
+        ),
+        if (expired) ...[
+          const SizedBox(height: AppSpacing.lg),
+          const AuthBanner.info(LoginScreen.expiredNote),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: AppSpacing.lg),
+          AuthBanner.error(_error!),
+        ],
+        const SizedBox(height: 28),
+        AuthField(
+          label: 'Email',
+          icon: LucideIcons.mail,
+          controller: _email,
+          focusNode: _emailFocus,
+          hint: 'ban@email.com',
+          keyboardType: TextInputType.emailAddress,
+          autofillHints: const [AutofillHints.email],
+          maxLength: AuthRules.emailMax,
+          onChanged: _typed,
+        ),
+        const SizedBox(height: 18),
+        AuthField(
+          label: 'Mật khẩu',
+          icon: LucideIcons.lock,
+          controller: _password,
+          focusNode: _passwordFocus,
+          hint: 'Ít nhất ${AuthRules.passwordMin} ký tự',
+          textInputAction: TextInputAction.done,
+          autofillHints: const [AutofillHints.password],
+          maxLength: AuthRules.passwordMax,
+          onChanged: _typed,
+          onSubmitted: (_) => _login(),
+          hidden: _hidden,
+          onToggleHidden: () => setState(() => _hidden = !_hidden),
+        ),
+        const SizedBox(height: 28),
+        AuthButton(
+          label: _welcomed
+              ? 'Chào mừng về nhà!'
+              : _busy
+                  ? 'Đang đăng nhập…'
+                  : 'Đăng nhập',
+          busy: _busy,
+          onPressed: _busy || _welcomed ? null : _login,
+        ),
+        const SizedBox(height: AppSpacing.smMd),
+        AuthSwitchLink(
+          question: 'Chưa có tài khoản?',
+          action: 'Đăng ký',
+          onPressed: () => context.push(AppRoutes.register),
+        ),
+      ],
     );
   }
 }

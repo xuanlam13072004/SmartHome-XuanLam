@@ -7,17 +7,35 @@ import 'package:flutter/scheduler.dart';
 /// What Ace is doing, shown by its orb.
 enum AceMood { idle, listening, thinking, speaking, happy, sorry }
 
+/// Where Ace's eyes are while someone types beside it (sign-in screens).
+enum AceGaze {
+  /// As the mood shows.
+  ahead,
+
+  /// At the field below, where the user is typing.
+  down,
+
+  /// Shut, so as not to see a password being typed.
+  closed,
+
+  /// One eye open: the password is shown.
+  peeking,
+}
+
 /// Ace, the assistant: a sphere of light in the app's teal with two eyes.
 /// It breathes and blinks when ready, swells with the voice while listening,
 /// glances up while its light turns when thinking, pulses with each word it
 /// reads aloud, smiles when something is done and droops when it could not
-/// be. Drawn still when the system asks for less motion or [animate] is
-/// false. Screen readers skip it: the texts beside it say the same.
+/// be. Beside a form it looks at the field being filled, shuts its eyes
+/// while a password is typed and peeks with one eye when it is shown. Drawn
+/// still when the system asks for less motion or [animate] is false. Screen
+/// readers skip it: the texts beside it say the same.
 class AceOrb extends StatefulWidget {
   const AceOrb({
     super.key,
     this.size = 128,
     this.mood = AceMood.idle,
+    this.gaze = AceGaze.ahead,
     this.animate = true,
     this.level,
     this.beat,
@@ -26,6 +44,7 @@ class AceOrb extends StatefulWidget {
   /// Diameter of the sphere; its glow and the listening rings reach beyond.
   final double size;
   final AceMood mood;
+  final AceGaze gaze;
 
   /// False: drawn still (the avatar of an older message).
   final bool animate;
@@ -55,21 +74,52 @@ class _Pose {
     this.talk = 0,
     this.green = 0,
     this.glow = 1,
+    this.shutLeft = 0,
+    this.shutRight = 0,
   });
 
-  factory _Pose.of(AceMood mood) => switch (mood) {
-        AceMood.idle => const _Pose(),
-        AceMood.listening => const _Pose(eyeHeight: 1.12, listen: 1),
-        AceMood.thinking => const _Pose(lookX: 0.2, lookY: -0.07, swirl: 1),
-        AceMood.speaking => const _Pose(talk: 1),
-        AceMood.happy => const _Pose(smile: 1, green: 1),
-        AceMood.sorry => const _Pose(lookY: 0.075, eyeHeight: 0.62, droop: 1, colour: 0.4, glow: 0.35),
-      };
+  factory _Pose.of(AceMood mood, AceGaze gaze) {
+    final pose = switch (mood) {
+      AceMood.idle => const _Pose(),
+      AceMood.listening => const _Pose(eyeHeight: 1.12, listen: 1),
+      AceMood.thinking => const _Pose(lookX: 0.2, lookY: -0.07, swirl: 1),
+      AceMood.speaking => const _Pose(talk: 1),
+      AceMood.happy => const _Pose(smile: 1, green: 1),
+      AceMood.sorry => const _Pose(lookY: 0.075, eyeHeight: 0.62, droop: 1, colour: 0.4, glow: 0.35),
+    };
+    return switch (gaze) {
+      AceGaze.ahead => pose,
+      AceGaze.down => pose._watching(lookX: -0.16, lookY: 0.075),
+      AceGaze.closed => pose._watching(shutLeft: 1, shutRight: 1),
+      AceGaze.peeking => pose._watching(lookX: -0.16, lookY: 0.075, shutLeft: 1),
+    };
+  }
+
+  /// This pose with the eyes moved or shut.
+  _Pose _watching({double lookX = 0, double lookY = 0, double shutLeft = 0, double shutRight = 0}) => _Pose(
+        lookX: this.lookX + lookX,
+        lookY: this.lookY + lookY,
+        eyeHeight: eyeHeight,
+        droop: droop,
+        smile: smile,
+        colour: colour,
+        swirl: swirl,
+        listen: listen,
+        talk: talk,
+        green: green,
+        glow: glow,
+        shutLeft: shutLeft,
+        shutRight: shutRight,
+      );
 
   /// Where the eyes look, in radii from their place.
   final double lookX;
   final double lookY;
   final double eyeHeight;
+
+  /// 1: the left (right) eye is shut, a thin line.
+  final double shutLeft;
+  final double shutRight;
 
   /// 1: the eyes slant down at the outer corners.
   final double droop;
@@ -103,6 +153,8 @@ class _Pose {
       talk: mix(a.talk, b.talk),
       green: mix(a.green, b.green),
       glow: mix(a.glow, b.glow),
+      shutLeft: mix(a.shutLeft, b.shutLeft),
+      shutRight: mix(a.shutRight, b.shutRight),
     );
   }
 }
@@ -139,7 +191,7 @@ class _AceOrbState extends State<AceOrb> with SingleTickerProviderStateMixin {
   void initState() {
     super.initState();
     _ticker = createTicker(_tick);
-    _to = _Pose.of(widget.mood);
+    _to = _Pose.of(widget.mood, widget.gaze);
     _frame.pose = _to;
     _listenToLevel();
     widget.beat?.addListener(_onBeat);
@@ -154,9 +206,9 @@ class _AceOrbState extends State<AceOrb> with SingleTickerProviderStateMixin {
   @override
   void didUpdateWidget(AceOrb oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.mood != widget.mood) {
+    if (oldWidget.mood != widget.mood || oldWidget.gaze != widget.gaze) {
       _from = _frame.pose;
-      _to = _Pose.of(widget.mood);
+      _to = _Pose.of(widget.mood, widget.gaze);
       _blend = 0;
     }
     if (oldWidget.level != widget.level) _listenToLevel();
@@ -407,6 +459,8 @@ class _AceOrbPainter extends CustomPainter {
     final glow = r > 18;
     for (final side in const [-1.0, 1.0]) {
       final at = centre + Offset((side * 0.25 + pose.lookX) * r, (-0.07 + pose.lookY) * r);
+      final shut = side < 0 ? pose.shutLeft : pose.shutRight;
+      final eyeOpen = math.min(open, 1 - 0.9 * shut);
       final alpha = 1 - pose.smile;
       if (alpha > 0.01) {
         final eye = RRect.fromRectAndRadius(
@@ -417,7 +471,7 @@ class _AceOrbPainter extends CustomPainter {
           ..save()
           ..translate(at.dx, at.dy + height * 0.1)
           ..rotate(-side * pose.droop * 16 * math.pi / 180)
-          ..scale(1, open)
+          ..scale(1, eyeOpen)
           ..translate(0, -height * 0.1);
         if (glow) {
           canvas.drawRRect(

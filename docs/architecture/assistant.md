@@ -356,6 +356,13 @@ of a reply went out or a draft was saved, and droops when something failed.
 It stands still when the system asks for less motion; older messages' Ace
 does not move.
 
+Ace also opens the app and watches the sign-in forms (`features/splash`,
+`features/auth`): on the splash it rises and opens its eyes; beside a form
+its `gaze` (`AceGaze`) follows the field being filled (`down`), shuts while
+a password is typed (`closed`) and peeks with one eye when it is shown
+(`peeking`). A mood other than idle (thinking while the server answers,
+sorry at a mistake, happy when signed in) looks ahead.
+
 - **Empty chat** (`widgets/ace_welcome.dart`, `ace_texts.dart`): a greeting
   by the hour and the given name (last word of the account name), "Gọi Ace
   hay trợ lý đều được nhé", how the home is doing (the home card's summary; a
