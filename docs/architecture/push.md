@@ -74,8 +74,13 @@ Gateway ──── account.event ─┴─ Redis pub/sub ───────
   route of a tapped notification (allow-listed screens only). While the app is
   open, incoming pushes are ignored: the realtime connection already shows a
   snackbar. Signing out unregisters the phone and deletes its token.
-- Cá nhân → Loại thông báo shows the state (on, off in the phone settings,
-  server not configured, this build without Firebase) and "Gửi thông báo thử".
+- Cá nhân → Loại thông báo speaks of push only when the user can use it or
+  act on it: "Thông báo đẩy đang bật" with "Gửi thông báo thử", or "Thông
+  báo đang bị tắt" (turned off in the phone's settings). A build or server
+  without Firebase, web and desktop show nothing about push, and the page
+  then promises warnings only in the app and in Thông báo (decided
+  2026-12-01: setup messages are for developers, not users; check the
+  Gateway log "Push notifications are on" and `PushStatus` instead).
 - Android: channels `alerts` (high importance) and `general` are created in
   `MainActivity.kt`; white house status-bar icon `ic_stat_notify`, teal accent.
   `POST_NOTIFICATIONS` permission. The Google services Gradle plugin is applied

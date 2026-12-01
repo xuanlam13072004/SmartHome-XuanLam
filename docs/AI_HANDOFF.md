@@ -49,6 +49,11 @@ Không được giả định dịch vụ Docker hiện đang chạy hoặc imag
   không tự làm. Đổi quy tắc ở một bên thì đổi cả bên kia. Câu thử 175–178 (178 câu); test
   `test/assistant-attention.test.ts`, `smarthome_app/test/home_attention_test.dart`;
   flutter 126/126 test. Chạy lại `npm run assistant:eval -- --only 175,176,177,178`.
+- **Loại thông báo không còn nói về Firebase**: người dùng chọn chưa bật Firebase (chỉ
+  nhận cảnh báo khi đang mở app). Trang chỉ nhắc thông báo đẩy khi nó chạy ("Thông báo
+  đẩy đang bật" + "Gửi thông báo thử") hoặc khi người dùng tắt trong Cài đặt điện thoại
+  (giờ ghi "→ Ace →", trước ghi SmartHome); còn lại không hiện gì và câu đầu trang chỉ
+  hứa "trong ứng dụng và trong trang Thông báo". Test `test/notification_settings_test.dart`.
 
 ## Thay đổi ngày 2026-11-30 (khuya): app và trợ lý tên Ace
 

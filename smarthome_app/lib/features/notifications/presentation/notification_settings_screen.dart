@@ -12,8 +12,12 @@ import '../notification_labels.dart';
 import '../providers/notification_providers.dart';
 
 /// "Loại thông báo": which kinds of warnings to receive. Saved to the account,
-/// so the choice follows the user to every device they sign in on. Also shows
-/// whether push notifications work on this phone, with a test button.
+/// so the choice follows the user to every device they sign in on. When push
+/// notifications reach this phone it says so, with a test button; when the
+/// user turned them off in the phone's settings it says how to turn them back
+/// on. Otherwise (a build or server without Firebase, web, desktop, still
+/// checking) nothing about push is shown: warnings then come while the app is
+/// open, and the page does not promise more.
 class NotificationSettingsScreen extends ConsumerStatefulWidget {
   const NotificationSettingsScreen({super.key});
 
@@ -64,6 +68,8 @@ class _NotificationSettingsScreenState extends ConsumerState<NotificationSetting
   @override
   Widget build(BuildContext context) {
     final muted = ref.watch(mutedCategoriesProvider);
+    final push = ref.watch(pushNotificationsProvider);
+    final pushOn = push.status == PushStatus.enabled && push.serverReady;
     return PageScaffold(
       scrollable: false,
       appBar: AppBar(title: const Text('Loại thông báo')),
@@ -85,13 +91,17 @@ class _NotificationSettingsScreenState extends ConsumerState<NotificationSetting
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
                 child: Text(
-                  'Chọn loại cảnh báo muốn nhận: trong ứng dụng, trong trang Thông báo và qua thông báo đẩy khi ứng dụng đang tắt.',
+                  pushOn
+                      ? 'Chọn loại cảnh báo muốn nhận: trong ứng dụng, trong trang Thông báo và qua thông báo đẩy khi ứng dụng đang tắt.'
+                      : 'Chọn loại cảnh báo muốn nhận trong ứng dụng và trong trang Thông báo.',
                   style: context.textTheme.bodyMedium?.copyWith(color: context.colorScheme.onSurfaceVariant),
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
-              _PushCard(testing: _testing, onTest: _sendTest),
-              const SizedBox(height: AppSpacing.md),
+              if (pushOn || push.status == PushStatus.denied) ...[
+                _PushCard(on: pushOn, testing: _testing, onTest: _sendTest),
+                const SizedBox(height: AppSpacing.md),
+              ],
               NeuCard(
                 padding: EdgeInsets.zero,
                 child: Column(
@@ -118,49 +128,38 @@ class _NotificationSettingsScreenState extends ConsumerState<NotificationSetting
   }
 }
 
-/// Whether this phone receives notifications while the app is closed.
-class _PushCard extends ConsumerWidget {
-  const _PushCard({required this.testing, required this.onTest});
+/// Push notifications on this phone: on (with a test), or turned off by the
+/// user in the phone's settings ([on] false).
+class _PushCard extends StatelessWidget {
+  const _PushCard({required this.on, required this.testing, required this.onTest});
 
+  final bool on;
   final bool testing;
   final VoidCallback onTest;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final push = ref.watch(pushNotificationsProvider);
-    final (icon, title, detail, ok) = switch (push.status) {
-      PushStatus.enabled when push.serverReady =>
-        (LucideIcons.bellRing, 'Thông báo đẩy đang bật', 'Cảnh báo vẫn đến khi ứng dụng đang tắt.', true),
-      PushStatus.enabled =>
-        (LucideIcons.bellOff, 'Máy chủ chưa bật thông báo đẩy', 'Cần cấu hình Firebase trên máy chủ (secrets/).', false),
-      PushStatus.denied => (
-          LucideIcons.bellOff,
-          'Thông báo đang bị tắt',
-          'Bật lại trong Cài đặt của điện thoại → Ứng dụng → SmartHome → Thông báo.',
-          false,
-        ),
-      PushStatus.notConfigured =>
-        (LucideIcons.bellOff, 'Bản ứng dụng này chưa có cấu hình Firebase', 'Chỉ nhận cảnh báo khi đang mở ứng dụng.', false),
-      PushStatus.unsupported =>
-        (LucideIcons.bellOff, 'Không hỗ trợ trên nền tảng này', 'Thông báo đẩy có trên Android và iOS.', false),
-      PushStatus.idle => (LucideIcons.bell, 'Đang kiểm tra thông báo đẩy…', '', false),
-    };
+  Widget build(BuildContext context) {
+    final (icon, title, detail) = on
+        ? (LucideIcons.bellRing, 'Thông báo đẩy đang bật', 'Cảnh báo vẫn đến khi ứng dụng đang tắt.')
+        : (
+            LucideIcons.bellOff,
+            'Thông báo đang bị tắt',
+            'Bật lại trong Cài đặt của điện thoại → Ứng dụng → Ace → Thông báo.',
+          );
     return NeuCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Icon(icon, color: ok ? context.neu.successColor : context.colorScheme.onSurfaceVariant),
+              Icon(icon, color: on ? context.neu.successColor : context.colorScheme.onSurfaceVariant),
               const SizedBox(width: AppSpacing.sm),
               Expanded(child: Text(title, style: context.textTheme.titleSmall)),
             ],
           ),
-          if (detail.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.xs),
-            Text(detail, style: context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant)),
-          ],
-          if (ok) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Text(detail, style: context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant)),
+          if (on) ...[
             const SizedBox(height: AppSpacing.sm),
             Align(
               alignment: Alignment.centerLeft,
