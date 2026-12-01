@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Behind the app while it opens in dark mode: the app's dark surface. -->
+    <color name="launch_background">#1E2028</color>
+</resources>

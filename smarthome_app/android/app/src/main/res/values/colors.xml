@@ -2,4 +2,6 @@
 <resources>
     <!-- Accent of push notifications: the app's teal (AppPalette.primaryTeal). -->
     <color name="notification_accent">#00B4A6</color>
+    <!-- Behind the app while it opens: the app's surface, so nothing flashes white. -->
+    <color name="launch_background">#EEF0F5</color>
 </resources>
