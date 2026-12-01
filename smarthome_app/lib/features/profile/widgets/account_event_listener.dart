@@ -11,6 +11,7 @@ import '../../dashboard/providers/devices_provider.dart';
 import '../../dashboard/providers/realtime_provider.dart';
 import '../../notifications/notification_labels.dart';
 import '../../notifications/providers/notification_providers.dart';
+import '../../notifications/widgets/safety_alarm.dart';
 import '../../sharing/providers/sharing_providers.dart';
 import '../../voice/providers/voice_providers.dart';
 import '../../assistant/providers/assistant_chat.dart';
@@ -20,11 +21,12 @@ import '../../payments/providers/payments_providers.dart';
 import '../../push/push_notifications.dart';
 import '../providers/account_providers.dart';
 
-/// Reacts to realtime events anywhere in the app: device warnings and alarms
-/// (unless their category is muted), messages from the account's automations,
-/// sharing invitations, plan reminders, and the badges of the "Cá nhân" tab.
-/// It also starts push notifications for the signed-in account and opens the
-/// screen of a tapped notification.
+/// Reacts to realtime events anywhere in the app: device warnings (unless
+/// their category is muted), fire/gas/smoke alarms on a full screen, messages
+/// from the account's automations, sharing invitations, plan reminders, and
+/// the badges of the "Cá nhân" tab. It also starts push notifications for the
+/// signed-in account, opens the screen of a tapped notification, and checks
+/// the live connection when the app comes back from the background.
 class AccountEventListener extends ConsumerStatefulWidget {
   const AccountEventListener({super.key, required this.child});
 
@@ -37,11 +39,19 @@ class AccountEventListener extends ConsumerStatefulWidget {
 class _AccountEventListenerState extends ConsumerState<AccountEventListener> {
   StreamSubscription<WsEvent>? _subscription;
   StreamSubscription<String>? _pushTaps;
+  late final AppLifecycleListener _lifecycle;
+
+  /// Alarms on the alarm screen, newest first.
+  final ValueNotifier<List<SafetyAlarm>> _alarms = ValueNotifier(const []);
+  bool _alarmShown = false;
 
   @override
   void initState() {
     super.initState();
     _subscription = ref.read(realtimeRepositoryProvider).eventStream.listen(_onEvent);
+    // Back from the background: the connection may have died while the phone
+    // slept; check it now rather than at the next ping (up to 30 s later).
+    _lifecycle = AppLifecycleListener(onResume: () => ref.read(webSocketClientProvider).wake());
     final push = ref.read(pushNotificationsProvider);
     _pushTaps = push.taps.listen((route) {
       if (mounted) context.push(route);
@@ -53,6 +63,8 @@ class _AccountEventListenerState extends ConsumerState<AccountEventListener> {
   void dispose() {
     _subscription?.cancel();
     _pushTaps?.cancel();
+    _lifecycle.dispose();
+    _alarms.dispose();
     super.dispose();
   }
 
@@ -146,8 +158,33 @@ class _AccountEventListenerState extends ConsumerState<AccountEventListener> {
     final data = event.payload['data'] is Map
         ? Map<String, dynamic>.from(event.payload['data'] as Map)
         : <String, dynamic>{};
-    final title = NotificationLabels.eventTitle(event.payload['event_name']?.toString() ?? '', data);
+    final eventName = event.payload['event_name']?.toString() ?? '';
+    final title = NotificationLabels.eventTitle(eventName, data);
+    if (SafetyAlarm.raises(category: category, severity: severity)) {
+      _raiseAlarm(SafetyAlarm(
+        mac: event.mac,
+        deviceName: deviceName,
+        title: title,
+        at: DateTime.tryParse(event.timestamp) ?? DateTime.now(),
+        icon: SafetyAlarm.iconFor(eventName, data),
+      ));
+      return;
+    }
     _show('$deviceName: $title', route: AppRoutes.profileNotifications, critical: severity == 'critical');
+  }
+
+  /// Fire, gas or smoke while the app is open: a full screen the user answers,
+  /// not a strip that disappears. Alarms that come while it is open join it.
+  Future<void> _raiseAlarm(SafetyAlarm alarm) async {
+    // Alarms already answered are not listed again.
+    final onScreen = _alarmShown ? _alarms.value : const <SafetyAlarm>[];
+    _alarms.value = [alarm, for (final shown in onScreen) if (!shown.sameAs(alarm)) shown];
+    if (_alarmShown) return;
+    _alarmShown = true;
+    final device = await showSafetyAlarm(context, _alarms);
+    if (!mounted) return;
+    _alarmShown = false;
+    if (device != null) context.push('/device/$device');
   }
 
   void _show(String message, {String? route, bool critical = false, String actionLabel = 'Xem'}) {

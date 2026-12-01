@@ -71,7 +71,7 @@ class Devices extends _$Devices {
 
   void _handleInitialState(InitialStateEvent event) async {
     final revision = ++_initialStateRevision;
-    final currentState = state.value;
+    final currentState = state.valueOrNull;
     if (currentState == null) {
       if (state.hasError) {
         // The list could not be loaded (offline, server off) and the live
@@ -89,30 +89,57 @@ class Devices extends _$Devices {
     final updatedDevices =
         await repo.mergeInitialState(currentState, event.rawDevices);
 
-    if (revision != _initialStateRevision) return;
-    state = AsyncData(_applyPendingTopology(updatedDevices));
+    if (revision != _initialStateRevision || !_alive) return;
+    final now = state.valueOrNull;
+    if (now == null) return;
+    state = AsyncData(_applyPendingTopology(_settle(currentState, updatedDevices, now)));
   }
 
-  void _handleTelemetry(TelemetryEvent event) async {
-    final currentState = state.value;
-    if (currentState == null) return;
+  /// [snapshot] was merged from [before]; [now] is the list after that wait.
+  /// A device that changed meanwhile (newer telemetry, a command shown early)
+  /// keeps its state unless the snapshot is newer; the others take the snapshot.
+  static List<DeviceModel> _settle(
+    List<DeviceModel> before,
+    List<DeviceModel> snapshot,
+    List<DeviceModel> now,
+  ) {
+    final was = {for (final device in before) device.mac: device};
+    final fresh = {for (final device in snapshot) device.mac: device};
+    return [
+      for (final device in now)
+        switch (fresh[device.mac]) {
+          final merged? when identical(was[device.mac], device) || merged.stateVersion > device.stateVersion =>
+            merged,
+          _ => device,
+        },
+    ];
+  }
 
-    final index = currentState.indexWhere((d) => d.mac == event.mac);
-    if (index == -1) return;
-
-    final device = currentState[index];
+  /// Applies one telemetry message. Merging waits (the product catalog), and
+  /// meanwhile another message, a command shown early or a reload may change
+  /// the list: the result goes into the list as it is then, and when this
+  /// device itself changed, the message is merged again onto its new state.
+  /// Otherwise two messages read the same old list and the later one undoes
+  /// the earlier, like two people copying the same old page.
+  Future<void> _handleTelemetry(TelemetryEvent event) async {
     final repo = ref.read(deviceRepositoryProvider);
-
-    // Delegate state merge to repository
-    final newDevice = await repo.mergeDeviceTelemetry(device, event.payload);
-
-    final newState = List<DeviceModel>.from(currentState);
-    newState[index] = newDevice;
-    state = AsyncData(newState);
+    for (var attempt = 0; attempt < 5 && _alive; attempt++) {
+      final device = state.valueOrNull?.where((d) => d.mac == event.mac).firstOrNull;
+      if (device == null) return;
+      final merged = await repo.mergeDeviceTelemetry(device, event.payload);
+      final devices = state.valueOrNull;
+      if (!_alive || devices == null) return;
+      final index = devices.indexWhere((d) => d.mac == event.mac);
+      if (index < 0) return;
+      if (!identical(devices[index], device)) continue;
+      if (identical(merged, device)) return;
+      state = AsyncData(List.of(devices)..[index] = merged);
+      return;
+    }
   }
 
   void _handleDeviceStatus(DeviceStatusEvent event) {
-    final currentState = state.value;
+    final currentState = state.valueOrNull;
     if (currentState == null) return;
 
     final index = currentState.indexWhere((d) => d.mac == event.mac);
@@ -134,7 +161,7 @@ class Devices extends _$Devices {
     if (pending != null && event.epoch < pending.epoch) return;
     _pendingTopologyEvents[event.networkId] = event;
 
-    final currentState = state.value;
+    final currentState = state.valueOrNull;
     if (currentState == null) return;
     state = AsyncData(_applyTopologyEvent(currentState, event));
   }
@@ -205,10 +232,30 @@ class Devices extends _$Devices {
   /// 'opening') for an operation without input, else what the catalog says
   /// the operation leads to (mute → muted, set_control_mode → the mode). A
   /// door PIN operation shows nothing early: the door may refuse the PIN.
+  ///
+  /// Throws [DeviceCommandNotSent] when nothing could be sent (the list is not
+  /// loaded, the device or the function is gone). When sending fails, only
+  /// this value is put back: what other devices reported meanwhile stays.
   Future<String?> updateCapability(
       String mac, CapabilityModel capability, dynamic value,
       {String? reauthToken, String? devicePin}) async {
-    final previousState = state;
+    final devices = state.valueOrNull;
+    if (devices == null) {
+      throw const DeviceCommandNotSent(
+          'Danh sách thiết bị chưa tải xong nên lệnh chưa được gửi. Hãy thử lại sau giây lát.');
+    }
+    final device = devices.where((item) => item.mac == mac).firstOrNull;
+    if (device == null) {
+      throw const DeviceCommandNotSent(
+          'Không còn thấy thiết bị này trong danh sách nên lệnh chưa được gửi. Hãy tải lại danh sách.');
+    }
+    bool isTarget(CapabilityModel cap) => cap.id == capability.id && cap.instance == capability.instance;
+    final currentCapability = device.capabilities.where(isTarget).firstOrNull;
+    if (currentCapability == null) {
+      throw const DeviceCommandNotSent(
+          'Thiết bị không còn chức năng này nên lệnh chưa được gửi. Hãy tải lại danh sách.');
+    }
+
     final selectedOperation = capability.resolveOperation(value);
     final allowedValues = capability.properties['options'];
     final dynamic shown = devicePin != null
@@ -216,84 +263,49 @@ class Devices extends _$Devices {
         : selectedOperation.inputNames.isEmpty
             ? (allowedValues is List && allowedValues.contains(value) ? value : null)
             : selectedOperation.expectedValue(capability.id, value);
-    dynamic previous;
+    final _ShownEarly early = (
+      mac: mac,
+      instance: capability.instance,
+      property: capability.id,
+      shown: shown,
+      previous: currentCapability.value,
+    );
 
-    // Optimistic Update: Update UI immediately
-    if (state.value != null) {
-      final devices = List.of(state.value!);
-
-      state = AsyncData(devices.map((device) {
-        if (device.mac == mac) {
-          final newCapabilities = device.capabilities.map((cap) {
-            if (cap.id == capability.id &&
-                cap.instance == capability.instance) {
-              previous = cap.value;
-              return shown != null ? cap.copyWith(value: shown) : cap;
-            }
-            return cap;
-          }).toList();
-
-          final newRawState = Map<String, dynamic>.from(device.rawState);
-          if (shown != null) {
-            newRawState[capability.id] = shown;
-          }
-
-          return device.copyWith(
-            capabilities: newCapabilities,
-            rawState: newRawState,
-          );
-        }
-        return device;
-      }).toList());
-
-      try {
-        final repo = ref.read(deviceRepositoryProvider);
-        final devices = state.value;
-        final deviceIndex =
-            devices?.indexWhere((item) => item.mac == mac) ?? -1;
-        if (deviceIndex < 0) {
-          throw StateError('Device $mac not found');
-        }
-
-        final device = devices![deviceIndex];
-        final capabilityIndex = device.capabilities.indexWhere((item) =>
-            item.id == capability.id && item.instance == capability.instance);
-        if (capabilityIndex < 0) {
-          throw StateError(
-              'Capability ${capability.instance}.${capability.id} not found');
-        }
-        final currentCapability = device.capabilities[capabilityIndex];
-        // Keep the exact operation selected by the caller (specialized
-        // product panels intentionally narrow this list), while refreshing
-        // volatile metadata such as the current state-version fence.
-        final operationCapability = capability.copyWith(
-          properties: currentCapability.properties,
-          operations: [selectedOperation],
-        );
-        final operationId = await repo.updateCapability(
-          mac,
-          operationCapability,
-          value,
-          reauthToken: reauthToken,
-          devicePin: devicePin,
-        );
-        if (operationId != null && shown != null) {
-          _shownEarly[operationId] = (
-            mac: mac,
-            instance: capability.instance,
-            property: capability.id,
-            shown: shown,
-            previous: previous,
-          );
-        }
-        return operationId;
-      } catch (e) {
-        // Revert to previous state on error
-        state = previousState;
-        rethrow;
-      }
+    // Shown at once; the device's answer (or telemetry) confirms or corrects it.
+    if (shown != null) {
+      state = AsyncData([
+        for (final item in devices)
+          item.mac != mac
+              ? item
+              : item.copyWith(
+                  capabilities: [
+                    for (final cap in item.capabilities) isTarget(cap) ? cap.copyWith(value: shown) : cap,
+                  ],
+                  rawState: {...item.rawState, capability.id: shown},
+                ),
+      ]);
     }
-    return null;
+
+    try {
+      // Keep the exact operation selected by the caller (specialized product
+      // panels intentionally narrow this list), while refreshing volatile
+      // metadata such as the current state-version fence.
+      final operationId = await ref.read(deviceRepositoryProvider).updateCapability(
+            mac,
+            capability.copyWith(
+              properties: currentCapability.properties,
+              operations: [selectedOperation],
+            ),
+            value,
+            reauthToken: reauthToken,
+            devicePin: devicePin,
+          );
+      if (operationId != null && shown != null) _shownEarly[operationId] = early;
+      return operationId;
+    } catch (_) {
+      if (_alive && shown != null) _restore(early);
+      rethrow;
+    }
   }
 
   /// What the device answered for [operationId] (null: no answer in time).
@@ -308,7 +320,7 @@ class Devices extends _$Devices {
 
   /// Puts [early.previous] back unless the device reported a newer value meanwhile.
   void _restore(_ShownEarly early) {
-    final devices = state.value;
+    final devices = state.valueOrNull;
     if (devices == null) return;
     state = AsyncData([
       for (final device in devices)
@@ -389,7 +401,7 @@ class Devices extends _$Devices {
   /// Moves a device into one of this account's rooms (null = no room).
   /// Applied locally first; restored if the server refuses.
   Future<void> moveToRoom(String mac, String? roomId) async {
-    final previous = state.value;
+    final previous = state.valueOrNull;
     if (previous != null) {
       state = AsyncData([
         for (final device in previous)
@@ -401,7 +413,7 @@ class Devices extends _$Devices {
     try {
       await ref.read(deviceRepositoryProvider).setDeviceRoom(mac, roomId);
     } catch (_) {
-      final current = state.value;
+      final current = state.valueOrNull;
       if (previous != null && current != null) {
         final before = {for (final device in previous) device.mac: device.roomId};
         state = AsyncData([
@@ -418,7 +430,7 @@ class Devices extends _$Devices {
   /// Clears the room of every device that was in [roomId] (after the room is
   /// deleted on the server, which already did the same there).
   void forgetRoom(String roomId) {
-    final current = state.value;
+    final current = state.valueOrNull;
     if (current == null) return;
     state = AsyncData([
       for (final device in current)
@@ -428,7 +440,7 @@ class Devices extends _$Devices {
 
   /// Applies a room layout already saved on the server (mac → room id).
   void applyRooms(Map<String, String> roomByMac) {
-    final current = state.value;
+    final current = state.valueOrNull;
     if (current == null || roomByMac.isEmpty) return;
     state = AsyncData([
       for (final device in current)
@@ -441,3 +453,14 @@ class Devices extends _$Devices {
 
 /// A value shown before the device answered (see [Devices.updateCapability]).
 typedef _ShownEarly = ({String mac, String instance, String property, dynamic shown, dynamic previous});
+
+/// A command the app did not send, with the reason in the user's words
+/// (shown as is by AppErrorMapper).
+class DeviceCommandNotSent implements Exception {
+  const DeviceCommandNotSent(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}

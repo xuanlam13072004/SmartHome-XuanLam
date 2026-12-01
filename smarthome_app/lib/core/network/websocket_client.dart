@@ -17,6 +17,9 @@ class WebSocketClient {
   final String url;
   final IAuthRepository authRepository;
 
+  /// Opens the socket (tests pass a fake).
+  final WebSocketChannel Function(Uri url) _open;
+
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
 
@@ -32,6 +35,9 @@ class WebSocketClient {
   final Duration _pingInterval = const Duration(seconds: 20);
   final Duration _pongTimeout = const Duration(seconds: 10);
 
+  /// How long a live connection may take to answer when the app comes back.
+  static const Duration wakeTimeout = Duration(seconds: 5);
+
   // Status Stream
   final _statusController = StreamController<ConnectionStatus>.broadcast();
   Stream<ConnectionStatus> get statusStream => _statusController.stream;
@@ -44,7 +50,11 @@ class WebSocketClient {
   // Pending client messages while the socket is reconnecting.
   final List<String> _pendingQueue = [];
 
-  WebSocketClient({required this.url, required this.authRepository}) {
+  WebSocketClient({
+    required this.url,
+    required this.authRepository,
+    WebSocketChannel Function(Uri url)? open,
+  }) : _open = open ?? WebSocketChannel.connect {
     _updateStatus(ConnectionStatus.disconnected);
   }
 
@@ -70,7 +80,7 @@ class WebSocketClient {
         : ConnectionStatus.reconnecting);
 
     try {
-      _channel = WebSocketChannel.connect(Uri.parse(url));
+      _channel = _open(Uri.parse(url));
 
       _subscription = _channel!.stream.listen(
         _onMessage,
@@ -151,17 +161,41 @@ class WebSocketClient {
     _pongTimeoutTimer?.cancel();
   }
 
-  void _sendPing() {
+  void _sendPing({Duration? timeout}) {
     if (_currentStatus != ConnectionStatus.connected) return;
 
     final pingMessage = jsonEncode({'event': 'ping'});
     _channel?.sink.add(pingMessage);
 
     _pongTimeoutTimer?.cancel();
-    _pongTimeoutTimer = Timer(_pongTimeout, () {
+    _pongTimeoutTimer = Timer(timeout ?? _pongTimeout, () {
       debugPrint('❌ Ping timeout. Reconnecting...');
       _reconnect();
     });
+  }
+
+  /// The app is back on screen. A phone that slept may have lost the
+  /// connection without being told, and a connection that kept failing may be
+  /// waiting up to 30 s before its next try. Check now instead: a live
+  /// connection must answer a ping within [wakeTimeout]; a lost one is opened
+  /// again at once. Once signed in again the server sends every device's
+  /// state, so the screens catch up on what changed meanwhile.
+  void wake() {
+    if (!_shouldReconnect) return;
+    switch (_currentStatus) {
+      case ConnectionStatus.connected:
+        _sendPing(timeout: wakeTimeout);
+      case ConnectionStatus.connecting:
+      case ConnectionStatus.authenticating:
+      case ConnectionStatus.reconnecting:
+        // Already opening.
+        break;
+      case ConnectionStatus.disconnected:
+      case ConnectionStatus.error:
+        _reconnectTimer?.cancel();
+        _reconnectAttempts = 0;
+        connect();
+    }
   }
 
   void sendRaw(String data) {

@@ -1,6 +1,6 @@
 # SmartHome-XuanLam — tài liệu bàn giao cho AI tiếp tục dự án
 
-> Cập nhật: 2026-12-01 chiều (mục đầu: đợt sửa 1 sau rà soát — mở app khi mất mạng, Thử lại ở Tổng quan, lời báo lỗi, biểu tượng app quả cầu Ace và màn hình lúc mở không còn trắng; tiếp theo: sửa nút Đăng xuất, màn chờ/đăng nhập/đăng ký mới có Ace, "cần chú ý" nói rõ thiết bị và Ace trả lời khớp; tiếp theo: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
+> Cập nhật: 2026-12-01 chiều (mục đầu: đợt sửa 2 sau rà soát — trạng thái thiết bị không bị ghi đè, lệnh lỗi chỉ hoàn lại đúng giá trị đó, tự kết nối lại khi quay về app, báo cháy/gas/khói toàn màn hình; tiếp theo: đợt sửa 1 — mở app khi mất mạng, Thử lại ở Tổng quan, lời báo lỗi, biểu tượng app quả cầu Ace và màn hình lúc mở không còn trắng; tiếp theo: sửa nút Đăng xuất, màn chờ/đăng nhập/đăng ký mới có Ace, "cần chú ý" nói rõ thiết bị và Ace trả lời khớp; tiếp theo: app và trợ lý tên Ace; tiếp theo: thiết bị quét QR tự vào Hub–Node, ngưỡng báo cháy firmware khớp Simulator, giới hạn máy chủ media; tiếp theo: mở cửa từ xa cần mã PIN do chính cửa kiểm tra, thẻ thiết bị chờ thiết bị trả lời, sửa màn hình đỏ của hộp thoại nhập; tiếp theo: Simulator có mô hình môi trường, cảm biến ảo và kịch bản kiểm thử; thanh toán không còn chế độ thử; broker EMQX, API xưởng). Đây là bản tóm lược định hướng và bản đồ đọc code, không thay cho việc kiểm tra trạng thái Git, test hoặc code liên quan trước mỗi lần sửa.
 
 ## Hướng dẫn nhanh cho AI nhận bàn giao
 
@@ -13,6 +13,40 @@ Bạn đang làm việc trong monorepo SmartHome-XuanLam. Trước khi sửa:
 5. Khi test simulator, dùng DB/test data được giới hạn rõ ràng; không để lại user, device, file video hoặc dữ liệu rác trong hệ thống người dùng.
 
 Không được giả định dịch vụ Docker hiện đang chạy hoặc image đã được rebuild. Kiểm tra trạng thái thực tế trước khi hướng dẫn/chạy.
+
+## Thay đổi ngày 2026-12-01 (chiều): đợt sửa 2 sau rà soát app
+
+Đợt 2 = mục 4, 5, 6, 7, 10 của báo cáo rà soát ("Trạng thái thiết bị luôn đúng"):
+
+- **Trạng thái thiết bị không bị ghi đè** (mục 4, `devices_provider.dart`). Gộp telemetry
+  phải chờ (danh mục sản phẩm), nên hai bản tin đến gần nhau từng đọc cùng một danh sách cũ
+  và bản sau xóa thay đổi của bản trước. Giờ `_handleTelemetry` ghi vào danh sách *lúc ghi*;
+  nếu chính thiết bị đó đổi trong lúc chờ thì gộp lại lên trạng thái mới (tối đa 5 lần).
+  `_handleInitialState` (cả trạng thái gửi lại khi kết nối lại) dùng `_settle`: thiết bị
+  đổi trong lúc chờ giữ trạng thái của nó trừ khi ảnh chụp có `stateVersion` mới hơn.
+- **Lệnh lỗi chỉ hoàn lại đúng giá trị đó** (mục 5): trước đây trả cả danh sách về ảnh cũ;
+  giờ dùng chung `_restore` với lệnh bị thiết bị từ chối (chỉ khi giá trị vẫn là giá trị
+  hiện sớm).
+- **Lệnh không gửi được thì nói rõ** (mục 6): danh sách chưa tải, thiết bị hay chức năng
+  không còn → ném `DeviceCommandNotSent` với câu tiếng Việt; `applyCapabilityChange` hiện
+  bằng `AppErrorMapper` như mọi lỗi khác (trước đây im lặng trả null).
+- **Quay về app thì kiểm tra kết nối ngay** (mục 7): `AccountEventListener` có
+  `AppLifecycleListener(onResume)` → `WebSocketClient.wake()`: đang kết nối thì ping, không
+  trả lời trong `wakeTimeout` (5 s) thì mở lại; đang chờ thử lại (tới 30 s) thì thử ngay.
+  Kết nối lại xong máy chủ gửi `initial_state` nên màn hình bắt kịp. `WebSocketClient` nhận
+  tham số `open` (mở socket) để test thay bằng socket giả.
+- **Báo cháy, gas, khói toàn màn hình** (mục 10, người dùng chọn "Hộp cảnh báo toàn màn
+  hình"): sự kiện `critical` nhóm `safety` (gas/khói vượt ngưỡng, có lửa, `incident_started`)
+  lúc đang mở app → `notifications/widgets/safety_alarm.dart` (nền đỏ, tên sự kiện, thiết
+  bị, giờ; "Xem thiết bị" mở trang thiết bị, "Tôi đã biết"/Back đóng). Báo động đến khi màn
+  đang mở thì gộp vào ("Cũng vừa báo"), không mở màn thứ hai. Cảnh báo khác (mưa, sai PIN,
+  bàn phím tạm khóa…) vẫn là dải thông báo.
+- **`Devices` đọc `state.valueOrNull`, không dùng `state.value`**: với Riverpod 2,
+  `AsyncError.value` (chưa có dữ liệu cũ) *ném lại lỗi*, nên khi danh sách tải lỗi, mọi
+  bản tin thời gian thực đều ném lỗi và việc tự tải lại khi kết nối trở lại (đợt 1, mục 2)
+  không chạy. Giờ đã có test cho trường hợp đó.
+- Test: `test/device_state_test.dart`, `test/reconnect_on_resume_test.dart`,
+  `test/safety_alarm_test.dart`.
 
 ## Thay đổi ngày 2026-12-01 (chiều): đợt sửa 1 sau rà soát app
 

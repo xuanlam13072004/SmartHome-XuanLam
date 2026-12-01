@@ -73,7 +73,10 @@ Gateway ──── account.event ─┴─ Redis pub/sub ───────
   and iOS show a dialog), registers the token, follows token changes, opens the
   route of a tapped notification (allow-listed screens only). While the app is
   open, incoming pushes are ignored: the realtime connection already shows a
-  snackbar. Signing out unregisters the phone and deletes its token.
+  snackbar, or for fire, gas and smoke (critical events of the "safety"
+  category) a full-screen alarm with "Xem thiết bị" and "Tôi đã biết"
+  (`notifications/widgets/safety_alarm.dart`). Signing out unregisters the
+  phone and deletes its token.
 - Cá nhân → Loại thông báo speaks of push only when the user can use it or
   act on it: "Thông báo đẩy đang bật" with "Gửi thông báo thử", or "Thông
   báo đang bị tắt" (turned off in the phone's settings). A build or server
