@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../core/network/session_events.dart';
@@ -85,14 +86,35 @@ class AuthController extends _$AuthController {
     await ref.read(authRepositoryProvider).register(email, password, fullName);
   }
 
+  /// How long signing out waits for each step that talks to Firebase or
+  /// the server.
+  @visibleForTesting
+  static Duration stepLimit = const Duration(seconds: 4);
+
+  /// Signs this phone out. It is signed out whatever happens: telling the
+  /// server (forgetting this phone's push token, ending the session) is tried
+  /// for a few seconds each and never stops it. Before, an unanswered
+  /// Firebase call kept the "Đăng xuất" button from doing anything.
   Future<void> logout() async {
+    final repository = ref.read(authRepositoryProvider);
     // While the session still works: this phone stops receiving the account's pushes.
-    await ref.read(pushNotificationsProvider).stop(signedIn: true);
+    await _tryBriefly(() => ref.read(pushNotificationsProvider).stop(signedIn: true));
+    await _tryBriefly(repository.logout);
+    // Whatever the server answered, no token of the session stays on the phone.
+    await _tryBriefly(repository.clearLocalSession);
     try {
-      await ref.read(authRepositoryProvider).logout();
-    } catch (_) {}
-    
-    _resetSessionState();
+      _resetSessionState();
+    } catch (_) {
+      // Live data is set up again at the next sign-in.
+    }
     state = AuthState.unauthenticated;
+  }
+
+  static Future<void> _tryBriefly(Future<void> Function() step) async {
+    try {
+      await step().timeout(stepLimit);
+    } catch (_) {
+      // Offline, failing or too slow: signing out on this phone goes on.
+    }
   }
 }

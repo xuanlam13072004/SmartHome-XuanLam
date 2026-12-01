@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -205,6 +207,37 @@ class ProfileScreen extends ConsumerWidget {
         ],
       ),
     );
-    if (confirmed == true) await ref.read(authControllerProvider.notifier).logout();
+    if (confirmed != true || !context.mounted) return;
+    // A few seconds at most while the server is told; then sign-in opens.
+    final navigator = Navigator.of(context, rootNavigator: true);
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(canPop: false, child: _SigningOut()),
+    ));
+    await ref.read(authControllerProvider.notifier).logout();
+    if (navigator.mounted && navigator.canPop()) navigator.pop();
+  }
+}
+
+/// "Đang đăng xuất…" while the phone signs out.
+class _SigningOut extends StatelessWidget {
+  const _SigningOut();
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.mdLg),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+            const SizedBox(width: AppSpacing.md),
+            Flexible(child: Text('Đang đăng xuất…', style: context.textTheme.bodyLarge)),
+          ],
+        ),
+      ),
+    );
   }
 }

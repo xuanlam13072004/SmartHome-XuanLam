@@ -142,7 +142,7 @@ class PushNotifications extends ChangeNotifier {
     if (!_running && _token == null) return;
     _running = false;
     for (final subscription in _subscriptions) {
-      await subscription.cancel();
+      unawaited(subscription.cancel().catchError((Object _) {}));
     }
     _subscriptions.clear();
     final token = _token;
@@ -158,9 +158,10 @@ class PushNotifications extends ChangeNotifier {
       }
     }
     try {
-      await FirebaseMessaging.instance.deleteToken();
+      // On some phones this never answers; signing out must not wait for it.
+      await FirebaseMessaging.instance.deleteToken().timeout(const Duration(seconds: 3));
     } catch (_) {
-      // Offline: the server stops sending once the session has ended.
+      // Offline or too slow: the server stops sending once the session has ended.
     }
   }
 
